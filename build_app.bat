@@ -23,7 +23,7 @@ if not exist ".venv\Scripts\python.exe" (
     echo == Creating the virtual environment...
     %PYLAUNCH% -m venv .venv || goto :error
     .venv\Scripts\python.exe -m pip install --quiet --upgrade pip || goto :error
-    .venv\Scripts\python.exe -m pip install --quiet -r requirements.txt pyinstaller || goto :error
+    .venv\Scripts\python.exe -m pip install --quiet -r requirements-build.txt || goto :error
 )
 
 echo == Drawing the icons...

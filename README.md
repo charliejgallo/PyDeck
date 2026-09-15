@@ -211,6 +211,13 @@ ignores `SIGTERM`, one that is adopted by a second supervisor — and run on
 macOS and Windows in CI. One of them parses the code for every string passed to
 `tr()` and fails if it has no Spanish translation.
 
+Dependencies are pinned to exact versions, so a build made a year from now
+comes out the same as today's instead of picking up whatever was released in
+between. There are three files: `requirements.txt` to run the app,
+`requirements-build.txt` to package it, `requirements-dev.txt` for everything.
+Upgrading is a deliberate change: bump the versions there, and CI tests the
+result on both systems before anything is released.
+
 The images in this README come from `.venv/bin/python tools/screenshots.py`,
 which runs the examples in a throwaway home folder and captures the real
 windows offscreen.

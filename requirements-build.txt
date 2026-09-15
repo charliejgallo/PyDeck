@@ -1,0 +1,5 @@
+# What it takes to package the app (build_app.sh, build_app.bat, CI).
+# The hooks decide which parts of Qt end up in the bundle, so they are pinned too.
+-r requirements.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.7

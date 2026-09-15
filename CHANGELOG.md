@@ -1,7 +1,15 @@
 # Changelog
 
 Newest first. Versions are git tags; the release notes on GitHub are the
-section of this file for that tag.
+section of this file for that tag. What is under Unreleased is on `main` and
+not yet in a release.
+
+## Unreleased
+
+- Dependencies are pinned to the exact versions v1.0.0 was built and tested
+  with (PySide6 6.11.2, psutil 7.2.2, PyInstaller 6.22.3), so later builds
+  don't silently pick up new releases. Packaging now installs
+  `requirements-build.txt`.
 
 ## v1.0.0 — 2026-09-14
 

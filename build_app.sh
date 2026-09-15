@@ -10,7 +10,7 @@ if [ ! -x "$PY" ]; then
     PYTHON=$(command -v python3.13 || command -v python3.12 || command -v python3)
     "$PYTHON" -m venv .venv
     .venv/bin/pip install --quiet --upgrade pip
-    .venv/bin/pip install --quiet -r requirements.txt pyinstaller
+    .venv/bin/pip install --quiet -r requirements-build.txt
 fi
 
 echo "▸ Drawing the icons…"
