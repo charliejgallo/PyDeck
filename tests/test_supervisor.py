@@ -36,6 +36,22 @@ def log_text(script: Script) -> str:
     return script.log_path.read_text(encoding="utf-8", errors="replace")
 
 
+def describe_tree(pid: int) -> str:
+    """What psutil can see of a process tree — for when a port goes missing in CI."""
+    try:
+        processes = [psutil.Process(pid), *psutil.Process(pid).children(recursive=True)]
+    except psutil.Error as exc:
+        return f"cannot inspect {pid}: {exc!r}"
+    lines = []
+    for process in processes:
+        try:
+            sockets = [(c.laddr, c.status) for c in process.net_connections(kind="inet")]
+            lines.append(f"  {process.pid} {process.name()}: {sockets}")
+        except Exception as exc:          # noqa: BLE001 — the point is to report it
+            lines.append(f"  {process.pid}: {exc!r}")
+    return "\n".join(lines)
+
+
 def test_output_and_exit_code_are_captured(write_script):
     script = write_script("fails.py", """
         import sys
@@ -69,11 +85,16 @@ def test_a_stop_you_asked_for_is_reported_as_such(write_script):
 
 def test_a_server_in_a_child_process_is_detected_and_the_whole_tree_stops(write_script):
     # Like `uvicorn --reload`: the script itself serves nothing, its child does.
+    # A bare socket rather than http.server: HTTPServer looks up its own host name
+    # before it starts listening, and on CI machines that lookup can be slow.
     child = write_script("child_server.py", """
-        from http.server import HTTPServer, SimpleHTTPRequestHandler
-        server = HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler)
-        print("listening on http://127.0.0.1:%d/" % server.server_port, flush=True)
-        server.serve_forever()
+        import socket, time
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        print("listening on http://127.0.0.1:%d/" % server.getsockname()[1], flush=True)
+        while True:
+            time.sleep(0.5)
     """)
     parent = write_script("parent.py", f"""
         import subprocess, sys, time
@@ -85,14 +106,18 @@ def test_a_server_in_a_child_process_is_detected_and_the_whole_tree_stops(write_
     assert supervisor.start(parent)
     info = supervisor.info(parent.id)
 
-    assert wait_until(supervisor, lambda: info.ports), "the child's port was never detected"
+    assert wait_until(supervisor, lambda: info.ports), (
+        f"the child's port was never detected\nprocess tree:\n{describe_tree(info.pid)}"
+        f"\n--- log ---\n{log_text(parent)}"
+    )
     port = info.ports[0]
     assert f"127.0.0.1:{port}" in log_text(parent)
     assert wait_until(supervisor, lambda: port in info.urls)
     assert info.primary_url() == f"http://127.0.0.1:{port}/"
 
     tree = [info.pid, *(p.pid for p in psutil.Process(info.pid).children(recursive=True))]
-    assert len(tree) == 2
+    # Parent and child — plus, on Windows, the conhost.exe every console program gets.
+    assert len(tree) >= 2
 
     supervisor.stop(parent.id)
     assert supervisor.wait_for_stopped(parent.id, timeout=15)
