@@ -69,13 +69,15 @@ def main() -> int:
     QGuiApplication([])
     icon = icons.app_icon(1024)
 
+    # Plain ASCII on purpose: a Windows console (cp1252) cannot print "✓" and
+    # the build would stop right here.
     write_ico(icon, ICO)
-    print(f"✓ {ICO} ({ICO.stat().st_size // 1024} KB)")
+    print(f"  wrote {ICO} ({ICO.stat().st_size // 1024} KB)")
 
     if write_icns(icon):
-        print(f"✓ {ICNS} ({ICNS.stat().st_size // 1024} KB)")
+        print(f"  wrote {ICNS} ({ICNS.stat().st_size // 1024} KB)")
     else:
-        print("· PyDeck.icns skipped (iconutil only exists on macOS)")
+        print("  skipped PyDeck.icns (iconutil only exists on macOS)")
     return 0
 
 

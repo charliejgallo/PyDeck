@@ -165,7 +165,10 @@ instance that doesn't touch your list.
 A few details, for the curious and for whoever touches the code.
 
 - **Launching.** Scripts run with `python -u` and `PYTHONUNBUFFERED=1`, so output
-  arrives line by line. On macOS each gets a session of its own
+  arrives line by line, and with `PYTHONIOENCODING=utf-8`: written to a file on
+  Windows, Python's output would otherwise be cp1252, and a script that prints an
+  arrow or an emoji would crash under PyDeck while working fine in a terminal.
+  On macOS each script gets a session of its own
   (`start_new_session`); that is what lets it outlive PyDeck and what lets
   `killpg` take the whole tree down. Windows children already outlive their
   parent; there they need `CREATE_NO_WINDOW`, or every script would open a

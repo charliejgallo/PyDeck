@@ -47,6 +47,11 @@ def build_child_env(script: Script, interpreter: str) -> dict[str, str]:
             if original:
                 env[var] = original
     env["PYTHONUNBUFFERED"] = "1"
+    # Output goes to a log file, and on Windows Python writes files in the ANSI
+    # code page (cp1252): a script that prints "→" or an emoji works in a terminal
+    # and crashes under PyDeck. This only changes stdin/stdout/stderr, not the
+    # script's own open() calls, and a PYTHONIOENCODING you set yourself wins.
+    env.setdefault("PYTHONIOENCODING", "utf-8")
     # An interpreter from a venv gets the venv activated, as `activate` would.
     bin_dir = Path(interpreter).parent
     if (bin_dir.parent / "pyvenv.cfg").is_file():

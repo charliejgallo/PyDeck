@@ -15,7 +15,9 @@ The first public release, for macOS and Windows.
 - **Web servers are spotted** from the sockets the process (or any of its
   children) listens on, and a `web :port ↗` badge opens them in the browser.
   If the script prints its URL, the badge links to that exact address.
-- **Live logs** for every script, tailed from a file on disk.
+- **Live logs** for every script, tailed from a file on disk. Output is
+  captured as UTF-8 on every system, so a script that prints accents, arrows or
+  emoji doesn't crash under PyDeck on Windows.
 - **A form for the arguments.** When a script dies from argparse's "the
   following arguments are required", PyDeck offers a form built from its
   `--help`: drop-downs for fixed choices, file and folder pickers, and no

@@ -68,6 +68,20 @@ def test_output_and_exit_code_are_captured(write_script):
     assert "hello from the script" in log_text(script)
 
 
+def test_output_beyond_ascii_does_not_crash_the_script(write_script):
+    # Redirected to a file on Windows, stdout would be cp1252 and this would raise.
+    script = write_script("unicode.py", """
+        print("done ✓ → ñandú 😀", flush=True)
+    """)
+    supervisor = Supervisor()
+    exits = []
+    supervisor.script_exited.connect(lambda _id, code, _requested: exits.append(code))
+    assert supervisor.start(script)
+    assert wait_until(supervisor, lambda: exits)
+    assert exits == [0], log_text(script)
+    assert "done ✓ → ñandú 😀" in log_text(script)
+
+
 def test_a_stop_you_asked_for_is_reported_as_such(write_script):
     script = write_script("idle.py", """
         import time
