@@ -1,0 +1,111 @@
+# Tests on macOS and Windows, builds the app for both, and on a version tag
+# publishes a GitHub release with the two zips attached.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: pip install -r requirements.txt pytest
+      - name: Test
+        run: python -m pytest -v
+
+  build:
+    name: Build (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: pip install -r requirements.txt pyinstaller
+      - name: Draw the icons
+        run: python make_icon.py
+      - name: Package
+        run: pyinstaller PyDeck.spec --noconfirm --log-level WARN
+
+      - name: Sign and zip (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep --sign - dist/PyDeck.app
+          ditto -c -k --keepParent dist/PyDeck.app PyDeck-macOS.zip
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/PyDeck/* -DestinationPath PyDeck-windows.zip
+
+      # The frozen app has to start and stay up: this catches a module the
+      # bundle left out, which the tests (run from source) would never see.
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          export PYDECK_HOME="$RUNNER_TEMP/pydeck-smoke"
+          dist/PyDeck.app/Contents/MacOS/PyDeck &
+          PID=$!
+          sleep 15
+          kill -0 $PID || { echo "PyDeck exited early"; exit 1; }
+          kill $PID
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PYDECK_HOME = "$env:RUNNER_TEMP\pydeck-smoke"
+          $app = Start-Process -FilePath dist\PyDeck\PyDeck.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { Write-Error "PyDeck exited early with code $($app.ExitCode)"; exit 1 }
+          Stop-Process -Id $app.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PyDeck-${{ runner.os }}
+          path: PyDeck-*.zip
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The notes are this version's section of CHANGELOG.md.
+          awk -v tag="$GITHUB_REF_NAME" '
+            index($0, "## " tag) == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" PyDeck-macOS.zip PyDeck-windows.zip \
+            --title "PyDeck $GITHUB_REF_NAME" --notes-file notes.md

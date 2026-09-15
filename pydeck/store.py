@@ -1,0 +1,114 @@
+"""The script list and how it is saved."""
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+
+from . import config, osutil
+
+
+def find_venv_python(script_path: str) -> str | None:
+    """Look for a venv interpreter next to the script or up to three folders above."""
+    start = Path(script_path).resolve().parent
+    for folder in [start, *list(start.parents)[:3]]:
+        for name in (".venv", "venv", "env", ".env"):
+            candidate = osutil.venv_python(folder / name)
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+    return None
+
+
+@dataclass
+class Script:
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    path: str = ""
+    name: str = ""
+    interpreter: str = ""
+    args: str = ""
+    cwd: str = ""
+    env: dict[str, str] = field(default_factory=dict)
+    autostart: bool = False
+
+    @classmethod
+    def from_path(cls, path: str, default_interpreter: str) -> "Script":
+        resolved = str(Path(path).resolve())
+        return cls(
+            path=resolved,
+            name=Path(resolved).name,
+            interpreter=find_venv_python(resolved) or default_interpreter,
+            cwd=str(Path(resolved).parent),
+        )
+
+    @property
+    def log_path(self) -> Path:
+        return config.LOG_DIR / f"{self.id}.log"
+
+    @property
+    def arg_list(self) -> list[str]:
+        return osutil.split_args(self.args)
+
+    @property
+    def exists(self) -> bool:
+        return Path(self.path).is_file()
+
+    def short_dir(self) -> str:
+        return osutil.pretty_path(Path(self.path).parent)
+
+
+class ScriptStore:
+    """An ordered collection of scripts, saved in scripts.json."""
+
+    def __init__(self) -> None:
+        self.scripts: list[Script] = []
+        self.load()
+
+    def load(self) -> None:
+        try:
+            data = json.loads(config.SCRIPTS_FILE.read_text())
+        except (OSError, ValueError):
+            return
+        self.scripts = []
+        for item in data.get("scripts", []):
+            known = {k: v for k, v in item.items() if k in Script.__dataclass_fields__}
+            self.scripts.append(Script(**known))
+
+    def save(self) -> None:
+        config.ensure_dirs()
+        payload = {"scripts": [asdict(s) for s in self.scripts]}
+        tmp = config.SCRIPTS_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2))
+        tmp.replace(config.SCRIPTS_FILE)
+
+    def get(self, script_id: str) -> Script | None:
+        return next((s for s in self.scripts if s.id == script_id), None)
+
+    def has_path(self, path: str) -> bool:
+        resolved = str(Path(path).resolve())
+        return any(s.path == resolved for s in self.scripts)
+
+    def add(self, script: Script) -> Script:
+        self.scripts.append(script)
+        self.save()
+        return script
+
+    def replace(self, script: Script) -> None:
+        """Swap in an edited copy of a script, keeping its place in the list."""
+        index = next(i for i, s in enumerate(self.scripts) if s.id == script.id)
+        self.scripts[index] = script
+        self.save()
+
+    def remove(self, script_id: str) -> None:
+        self.scripts = [s for s in self.scripts if s.id != script_id]
+        self.save()
+
+    def move(self, script_id: str, delta: int) -> None:
+        index = next((i for i, s in enumerate(self.scripts) if s.id == script_id), None)
+        if index is None:
+            return
+        target = max(0, min(len(self.scripts) - 1, index + delta))
+        if target != index:
+            self.scripts.insert(target, self.scripts.pop(index))
+            self.save()
