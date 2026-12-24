@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from .. import argspec, config, icons, osutil
 from ..i18n import tr
+from ..portable import ListSync
 from ..store import Script, ScriptStore
 from ..supervisor import Supervisor
 from ..updater import Updater
@@ -46,6 +47,8 @@ class MainWindow(QMainWindow):
         self.supervisor = supervisor
         self.settings = settings
         self.updater = updater or Updater(settings, self)
+        self.sync = ListSync(store, settings, supervisor.is_running, self)
+        self.sync.changed.connect(self._on_list_synced)
         apply_appearance(settings.appearance)
         self.colors = colors(settings.appearance)
         self.cards: dict[str, ScriptCard] = {}
@@ -254,6 +257,9 @@ class MainWindow(QMainWindow):
             self.cards[script.id] = card
 
         self.empty_label.setVisible(not self.store.scripts)
+        selected = self.store.get(self.selected_id) if self.selected_id else None
+        if selected is not None and selected != self.log_pane.script:
+            self.log_pane.set_script(selected)          # edited from another computer, say
         if self.selected_id not in self.cards:
             self.selected_id = self.store.scripts[0].id if self.store.scripts else None
             self.log_pane.set_script(self.store.get(self.selected_id) if self.selected_id else None)
@@ -656,12 +662,17 @@ class MainWindow(QMainWindow):
             self._settings_dialog.raise_()
             self._settings_dialog.activateWindow()
             return
-        dialog = self._settings_dialog = SettingsDialog(self.settings, self.store, self.updater, self)
+        dialog = self._settings_dialog = SettingsDialog(self.settings, self.store, self.updater, self.sync, self)
+        dialog.list_changed.connect(self.rebuild_cards)
         dialog.changed.connect(self.apply_settings)
         dialog.restart_requested.connect(self.restart_app)
         dialog.update_requested.connect(self.show_update)
         dialog.finished.connect(self._on_settings_closed)
         dialog.show()
+
+    def _on_list_synced(self) -> None:
+        self.rebuild_cards()
+        self.statusBar().showMessage(tr("The list was updated from another computer"), 5000)
 
     def _on_settings_closed(self) -> None:
         self._settings_dialog.deleteLater()

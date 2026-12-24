@@ -92,9 +92,15 @@ the system unless you say otherwise.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/img/settings-dark.png">
-    <img src="docs/img/settings-light.png" width="460" alt="The settings: open at login, menu bar and Dock icons, appearance, language, what to do with scripts when quitting, default Python, logs and updates.">
+    <img src="docs/img/settings-light.png" width="460" alt="The settings, on their General page: open at login, menu bar and Dock icons, appearance and language. The other pages are Scripts, Backup and Updates.">
   </picture>
 </p>
+
+**Your list travels.** Save it, with how each script runs and PyDeck's
+settings, to a backup file and restore it on any computer. Or pick a folder in
+Dropbox, or anything else that syncs, on each of your computers, and they all
+keep the same list. The scripts themselves have to be on each one: PyDeck looks
+for them in the same place inside Dropbox or your home folder.
 
 **It updates itself.** Once a day it asks GitHub whether there is a newer
 version — nothing else is sent, and it can be turned off — and if there is, one
@@ -204,6 +210,13 @@ A few details, for the curious and for whoever touches the code.
   anything fails, and opens it. Neither build is signed with a developer
   certificate, so what vouches for an update is GitHub: its HTTPS and its
   digest.
+- **One list, several computers.** The shared file holds each script's path,
+  name, arguments and working folder, with the time of its last change, and
+  removals with theirs; the newest wins, script by script. What depends on the
+  computer never leaves it: the Python, the environment variables and the
+  automatic start, or a bot would run on two of them at once. A shared file
+  that cannot be read is left alone, never written over: it may still be
+  arriving.
 - **Opening at login** is a LaunchAgent on a Mac and an entry in the user's
   `Run` registry key on Windows. Both are gone when you turn it off.
 - **Arguments on Windows.** `shlex.split` in POSIX mode eats backslashes —
@@ -216,6 +229,7 @@ A few details, for the curious and for whoever touches the code.
 | File | What it does |
 |---|---|
 | [`pydeck/supervisor.py`](pydeck/supervisor.py) | starts, watches, stops and adopts the processes |
+| [`pydeck/portable.py`](pydeck/portable.py) | backups, and the list shared by several computers |
 | [`pydeck/updater.py`](pydeck/updater.py) | looks for a new version, downloads, checks and installs it |
 | [`pydeck/single.py`](pydeck/single.py) | keeps it to one PyDeck at a time |
 | [`pydeck/argspec.py`](pydeck/argspec.py) | reads a script's `--help` into a list of arguments |

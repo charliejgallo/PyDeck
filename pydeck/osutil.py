@@ -9,6 +9,7 @@ import contextlib
 import ctypes
 import ctypes.util
 import glob
+import json
 import os
 import plistlib
 import re
@@ -94,6 +95,21 @@ def extra_path_dirs() -> list[str]:
     return [folder for folder in (
         "/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", str(Path.home() / ".local" / "bin"),
     ) if os.path.isdir(folder)]
+
+
+def dropbox_dir() -> Path | None:
+    """The user's Dropbox folder, from the note Dropbox leaves for other programs."""
+    places = ([Path(os.environ[name]) / "Dropbox" for name in ("APPDATA", "LOCALAPPDATA") if name in os.environ]
+              if IS_WINDOWS else [Path.home() / ".dropbox"])
+    for place in places:
+        try:
+            accounts = json.loads((place / "info.json").read_text(encoding="utf-8"))
+            for kind in ("personal", "business"):
+                if kind in accounts:
+                    return Path(accounts[kind]["path"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
 
 
 def parent_of(path: str) -> str:

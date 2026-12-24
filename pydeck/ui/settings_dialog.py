@@ -3,17 +3,21 @@ from __future__ import annotations
 
 import contextlib
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .. import __version__, config, osutil
+from .. import __version__, config, osutil, portable
 from ..i18n import tr
+from ..portable import ListSync
 from ..store import ScriptStore, orphan_logs
 from ..updater import Updater
+from .restore_dialog import RestoreDialog
 from .widgets import ComboBox
 
 
@@ -25,40 +29,66 @@ class SettingsDialog(QDialog):
     changed = Signal()              # apply and save what is now in `settings`
     restart_requested = Signal()
     update_requested = Signal()     # open the update window
+    list_changed = Signal()         # a backup was restored
 
-    def __init__(self, settings: config.Settings, store: ScriptStore, updater: Updater,
+    def __init__(self, settings: config.Settings, store: ScriptStore, updater: Updater, sync: ListSync,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.settings = settings
         self.store = store
         self.updater = updater
+        self.sync = sync
         self._asked = False          # a check started here, whose result is awaited
         self._opened_in = settings.language
+        self._fields: dict[str, Callable[[], None]] = {}      # how each field shows its setting
         self.setWindowTitle(tr("Settings"))
         self.setMinimumWidth(560)
 
-        self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(20, 16, 20, 14)
-        self._layout.setSpacing(6)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(12)
+        self.tabs = QButtonGroup(self)
+        self.pages = QStackedWidget()
+        self.pages.setMinimumHeight(390)     # the Backup page with all it can say
+        self._tab_row = QHBoxLayout()
+        self._tab_row.setSpacing(4)
+        self._tab_row.addStretch(1)
         self._general()
         self._scripts()
+        self._backup()
         self._updates()
+        self._tab_row.addStretch(1)
+        self.tabs.idClicked.connect(self.pages.setCurrentIndex)
+        self.show_page(0)
+        layout.addLayout(self._tab_row)
+        layout.addWidget(self.pages, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.button(QDialogButtonBox.Close).setText(tr("Close"))
         buttons.rejected.connect(self.reject)
-        self._layout.addSpacing(8)
-        self._layout.addWidget(buttons)
+        layout.addWidget(buttons)
 
         updater.checked.connect(self._on_checked)
         updater.failed.connect(self._on_check_failed)
+        sync.status_changed.connect(self._show_sync_state)
+        sync.changed.connect(self._sync)
+        self._show_sync_state()
         self._sync()
 
-    # ---------------------------------------------------------------- sections
+    # ------------------------------------------------------------------- pages
+
+    def show_page(self, index: int) -> None:
+        self.tabs.button(index).setChecked(True)
+        self.pages.setCurrentIndex(index)
 
     def _section(self, title: str) -> QGridLayout:
-        label = QLabel(title)
-        label.setObjectName("LogTitle")
+        """A page of its own, with its tab."""
+        tab = QPushButton(title)
+        tab.setObjectName("Tab")
+        tab.setCheckable(True)
+        tab.setAutoDefault(False)
+        self.tabs.addButton(tab, self.pages.count())
+        self._tab_row.addWidget(tab)
         box = QFrame()
         box.setObjectName("SettingsBox")
         grid = QGridLayout(box)
@@ -66,15 +96,19 @@ class SettingsDialog(QDialog):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(9)
         grid.setColumnStretch(1, 1)
-        self._layout.addSpacing(4)
-        self._layout.addWidget(label)
-        self._layout.addWidget(box)
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(box)
+        column.addStretch(1)
+        self.pages.addWidget(page)
         return grid
 
     def _check(self, grid: QGridLayout, text: str, name: str, indent: bool = False) -> QCheckBox:
         """A tick box for one yes/no setting."""
         box = QCheckBox(text)
         box.setChecked(getattr(self.settings, name))
+        self._fields[name] = lambda: box.setChecked(getattr(self.settings, name))
         box.toggled.connect(lambda value: self._set(name, value))
         self._add(grid, box, indent)
         return box
@@ -90,7 +124,11 @@ class SettingsDialog(QDialog):
         combo = ComboBox()
         for value, text in options:
             combo.addItem(text, value)
-        combo.setCurrentIndex(max(0, combo.findData(getattr(self.settings, name))))
+        def show_value() -> None:
+            combo.setCurrentIndex(max(0, combo.findData(getattr(self.settings, name))))
+
+        show_value()
+        self._fields[name] = show_value
         combo.currentIndexChanged.connect(lambda _index: self._set(name, combo.currentData()))
         row = grid.rowCount()
         grid.addWidget(QLabel(label), row, 0)
@@ -153,6 +191,51 @@ class SettingsDialog(QDialog):
         grid.addWidget(show, row, 2)
         grid.addWidget(self.clean, row + 1, 1, 1, 2)
 
+    def _backup(self) -> None:
+        grid = self._section(tr("Backup"))
+
+        def text(title: str, body: str) -> None:
+            head, note = QLabel(title), QLabel(body)
+            head.setObjectName("LogTitle")
+            note.setObjectName("CardStatus")
+            note.setWordWrap(True)
+            grid.addWidget(head, grid.rowCount(), 0, 1, 3)
+            grid.addWidget(note, grid.rowCount(), 0, 1, 3)
+
+        def buttons(*pairs) -> list[QPushButton]:
+            row, made = QHBoxLayout(), []
+            for label, slot in pairs:
+                button = QPushButton(label)
+                button.setObjectName("Ghost")
+                button.clicked.connect(slot)
+                row.addWidget(button)
+                made.append(button)
+            row.addStretch(1)
+            grid.addLayout(row, grid.rowCount(), 0, 1, 3)
+            return made
+
+        text(tr("Backup file"), tr("Your list of scripts, how each one runs, and these settings. "
+                                   "Not the scripts themselves, nor their logs."))
+        buttons((tr("Save a backup…"), self._save_backup), (tr("Restore a backup…"), self._restore_backup))
+        self.backup_status = QLabel("")
+        self.backup_status.setObjectName("CardStatus")
+        self.backup_status.setWordWrap(True)
+        self.backup_status.hide()
+        grid.addWidget(self.backup_status, grid.rowCount(), 0, 1, 3)
+
+        grid.setRowMinimumHeight(grid.rowCount(), 8)
+        text(tr("Same list on several computers"),
+             tr("Pick the same folder on each one, in Dropbox or anything else that syncs. What you add, change or "
+                "remove on one reaches the others. The scripts have to be on each computer, in the same place "
+                "inside Dropbox or your home folder. Each one keeps its own Python, environment variables and "
+                "automatic start."))
+        self.sync_folder, self.sync_stop = buttons(
+            ("", self._pick_sync_folder), (tr("Stop syncing"), lambda: self.sync.use_folder("")))
+        self.sync_status = QLabel("")
+        self.sync_status.setObjectName("CardStatus")
+        self.sync_status.setWordWrap(True)
+        grid.addWidget(self.sync_status, grid.rowCount(), 0, 1, 3)
+
     def _updates(self) -> None:
         grid = self._section(tr("Updates"))
         self._check(grid, tr("Look for new versions once a day"), "check_updates")
@@ -174,6 +257,14 @@ class SettingsDialog(QDialog):
         self.settings.keep_reachable()
         self._sync()
         self.changed.emit()
+
+    def _reload(self) -> None:
+        """Show the settings as they are now, after a backup changed them."""
+        wanted = {name: getattr(self.settings, name) for name in self._fields}
+        for name, show_value in self._fields.items():
+            setattr(self.settings, name, wanted[name])
+            show_value()
+        self._sync()
 
     def _sync(self) -> None:
         """What each setting allows of the others."""
@@ -223,6 +314,79 @@ class SettingsDialog(QDialog):
                 path.unlink()
         self._sync()
 
+    # --------------------------------------------------------- backup and sync
+
+    def _save_backup(self) -> None:
+        with_env = True
+        if any(script.env for script in self.store.scripts):
+            answer = QMessageBox.question(
+                self, tr("Backup file"),
+                tr("Some scripts have environment variables, which may hold passwords or keys. "
+                   "Put them in the backup? Anyone who can open the file will be able to read them."),
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No)
+            if answer == QMessageBox.Cancel:
+                return
+            with_env = answer == QMessageBox.Yes
+        name, _ = QFileDialog.getSaveFileName(
+            self, tr("Save a backup…"), str(Path(portable.suggested_folder()) / portable.default_backup_name()),
+            "JSON (*.json)")
+        if not name:
+            return
+        try:
+            config.write_atomic(Path(name), portable.make_backup(self.store, self.settings, with_env))
+        except OSError as exc:
+            self._say_backup(tr("It could not be saved: {error}", error=exc))
+            return
+        self._say_backup(tr("Saved in {path}", path=osutil.pretty_path(name)))
+
+    def _restore_backup(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(
+            self, tr("Restore a backup…"), portable.suggested_folder(), "JSON (*.json)")
+        if not name:
+            return
+        try:
+            backup = portable.read_backup(Path(name))
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr("Restore a backup"), str(exc))
+            return
+        dialog = RestoreDialog(backup, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        try:
+            portable.restore(backup, self.store, self.settings, replace_all=dialog.replace.isChecked(),
+                             with_settings=dialog.settings.isChecked(), is_running=self.sync.is_running)
+        except OSError as exc:
+            QMessageBox.warning(self, tr("Restore a backup"), str(exc))
+            return
+        self._reload()
+        self._say_backup(tr("Restored. Your list as it was is in {path}, in case you want it back.",
+                            path=osutil.pretty_path(portable.before_restore())))
+        self.list_changed.emit()
+        self.changed.emit()
+
+    def _say_backup(self, text: str) -> None:
+        self.backup_status.setText(text)
+        self.backup_status.show()
+
+    def _pick_sync_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, tr("Folder to sync through"), self.settings.sync_folder or portable.suggested_folder())
+        if folder:
+            self.sync.use_folder(folder)
+
+    def _show_sync_state(self) -> None:
+        folder = self.settings.sync_folder
+        self.sync_stop.setVisible(bool(folder))
+        self.sync_folder.setText(tr("Change the folder…") if folder else tr("Choose a folder…"))
+        if not folder:
+            self.sync_status.setText(tr("Not syncing."))
+        elif self.sync.error:
+            self.sync_status.setText(tr("{path}: {error}", path=osutil.pretty_path(folder), error=self.sync.error))
+        else:
+            when = time.strftime("%H:%M", time.localtime(self.sync.last))
+            self.sync_status.setText(tr("Syncing through {path}. Up to date at {when}.",
+                                        path=osutil.pretty_path(folder), when=when))
+
     # ----------------------------------------------------------------- updates
 
     def _show_update_state(self) -> None:
@@ -246,6 +410,7 @@ class SettingsDialog(QDialog):
             self.check_now()
 
     def check_now(self) -> None:
+        self.show_page(self.pages.count() - 1)
         self._asked = True
         self.update_button.setEnabled(False)
         self.update_status.setText(tr("Asking GitHub…"))

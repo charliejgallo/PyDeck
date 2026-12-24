@@ -15,6 +15,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication
 
 from pydeck import __version__, config, osutil, updater
+from pydeck.portable import ListSync
 from pydeck.single import SingleInstance
 from pydeck.ui.about import AboutDialog
 from pydeck.ui.settings_dialog import SettingsDialog
@@ -275,7 +276,7 @@ def test_the_new_dialogs_build(github, tmp_path, monkeypatch):
     settings, store = config.Settings(), ScriptStore()
     publish(github, b"x")
     checker, _errors = run_check()
-    dialog = SettingsDialog(settings, store, checker)
+    dialog = SettingsDialog(settings, store, checker, ListSync(store, settings, lambda _id: False))
     changes = []
     dialog.changed.connect(lambda: changes.append(1))
     dialog.tray.setChecked(False)

@@ -109,6 +109,10 @@ def stylesheet(c: dict[str, str]) -> str:
                            border-radius: 7px; padding: 6px 14px; font-weight: 600; }}
     QPushButton#Primary:hover {{ background: {c['accent']}; }}
     QPushButton#Primary:disabled {{ background: {c['border']}; color: {c['faint']}; }}
+    QPushButton#Tab {{ background: transparent; border: none; border-radius: 7px; padding: 6px 14px;
+                       color: {c['dim']}; font-weight: 600; }}
+    QPushButton#Tab:hover {{ background: {c['card_hover']}; }}
+    QPushButton#Tab:checked {{ background: {c['card_sel']}; color: {c['text']}; }}
     QPushButton#Update {{ background: transparent; color: {c['green']}; font-weight: 600;
                           border: 1px solid {c['green']}; border-radius: 7px; padding: 5px 12px; }}
     QPushButton#Update:hover {{ background: {c['green']}; color: #ffffff; }}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import ClassVar
@@ -74,6 +75,7 @@ class Settings:
     notify_failures: bool = True
     check_updates: bool = True
     last_update_check: float = 0.0
+    sync_folder: str = ""              # "" does not share the list
     window_geometry: str = ""
     splitter_state: str = ""
 
@@ -95,13 +97,19 @@ class Settings:
         # Up to 1.0 this was a yes/no "ask before quitting" with no way to change it.
         if data.get("confirm_quit_with_running") is False:
             data.setdefault("when_quitting", "leave")
-        for item in fields(self):
-            value, current = data.get(item.name), getattr(self, item.name)
+        self.update(data, [item.name for item in fields(self)])
+
+    def update(self, data: object, names: Iterable[str]) -> None:
+        """Take over the settings in `names` that `data` has in good shape."""
+        if not isinstance(data, dict):
+            return
+        for name in names:
+            value, current = data.get(name), getattr(self, name)
             if isinstance(current, float) and isinstance(value, (int, float)) and not isinstance(value, bool):
                 value = float(value)
-            if type(value) is not type(current) or value not in self.CHOICES.get(item.name, (value,)):
+            if type(value) is not type(current) or value not in self.CHOICES.get(name, (value,)):
                 continue               # missing or damaged: keep the default
-            setattr(self, item.name, value)
+            setattr(self, name, value)
         self.default_interpreter = self.default_interpreter or default_interpreter()
         self.keep_reachable()
 

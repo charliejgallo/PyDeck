@@ -214,6 +214,53 @@ SPANISH: dict[str, str] = {
     "Move PyDeck to the Applications folder first: macOS is running it from a temporary copy.":
         "Primero mové PyDeck a la carpeta Aplicaciones: macOS lo está corriendo desde una copia temporal.",
     "PyDeck cannot write to the folder it is in.": "PyDeck no puede escribir en la carpeta donde está.",
+    # Backup and sync
+    "Backup": "Backup",
+    "Backup file": "Archivo de backup",
+    "Your list of scripts, how each one runs, and these settings. Not the scripts themselves, nor their logs.":
+        "Tu lista de scripts, cómo corre cada uno y estos ajustes. No incluye los scripts en sí, ni sus logs.",
+    "Save a backup…": "Guardar un backup…",
+    "Restore a backup…": "Restaurar un backup…",
+    "Restore a backup": "Restaurar un backup",
+    "Same list on several computers": "La misma lista en varias computadoras",
+    "Pick the same folder on each one, in Dropbox or anything else that syncs. What you add, change or "
+    "remove on one reaches the others. The scripts have to be on each computer, in the same place "
+    "inside Dropbox or your home folder. Each one keeps its own Python, environment variables and "
+    "automatic start.":
+        "Elegí la misma carpeta en cada una, en Dropbox o lo que uses para sincronizar. Lo que agregues, cambies "
+        "o quites en una llega a las demás. Los scripts tienen que estar en cada computadora, en el mismo lugar "
+        "dentro de Dropbox o de tu carpeta personal. Cada una conserva su Python, sus variables de entorno y su "
+        "arranque automático.",
+    "Stop syncing": "Dejar de sincronizar",
+    "Folder to sync through": "Carpeta para sincronizar",
+    "Change the folder…": "Cambiar la carpeta…",
+    "Choose a folder…": "Elegir una carpeta…",
+    "Not syncing.": "Sin sincronizar.",
+    "{path}: {error}": "{path}: {error}",
+    "Syncing through {path}. Up to date at {when}.": "Sincronizando por {path}. Al día a las {when}.",
+    "The folder is not there right now.": "La carpeta no está en este momento.",
+    "The shared list cannot be read.": "La lista compartida no se puede leer.",
+    "The list was updated from another computer": "La lista se actualizó desde otra computadora",
+    "Some scripts have environment variables, which may hold passwords or keys. "
+    "Put them in the backup? Anyone who can open the file will be able to read them.":
+        "Algunos scripts tienen variables de entorno, que pueden contener contraseñas o claves. "
+        "¿Las incluyo en el backup? Cualquiera que pueda abrir el archivo va a poder leerlas.",
+    "It could not be saved: {error}": "No se pudo guardar: {error}",
+    "Saved in {path}": "Guardado en {path}",
+    "Restored. Your list as it was is in {path}, in case you want it back.":
+        "Restaurado. Tu lista como estaba quedó en {path}, por si la querés de vuelta.",
+    "This file is not a PyDeck backup.": "Este archivo no es un backup de PyDeck.",
+    "{count} scripts, saved on {when} on {computer}": "{count} scripts, guardados el {when} en {computer}",
+    "not on this computer": "no está en esta computadora",
+    "{count} of them are not on this computer. They come back anyway, and work once "
+    "their files are there or you change their path in “Configure…”.":
+        "{count} de ellos no están en esta computadora. Vuelven igual, y funcionan cuando estén sus archivos o "
+        "les cambies la ruta en «Configurar…».",
+    "Add them to my list, and update the ones I already have":
+        "Agregarlos a mi lista y actualizar los que ya tengo",
+    "Replace my list with them": "Reemplazar mi lista por ellos",
+    "Restore the settings too": "Restaurar también los ajustes",
+    "Restore": "Restaurar",
     # About
     "About PyDeck": "Acerca de PyDeck",
     "Version {version}": "Versión {version}",

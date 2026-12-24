@@ -4,6 +4,23 @@ Newest first. Versions are git tags; the release notes on GitHub are the
 section of this file for that tag. What is under Unreleased is on `main` and
 not yet in a release.
 
+## v1.2.0 — 2026-12-24
+
+Your list, backed up and on all your computers.
+
+- **Backup**, in the settings: one file with your scripts, how each one runs
+  and PyDeck's settings. Restoring it adds to your list or replaces it, shows
+  first what is in it, and keeps your list as it was in `before-restore.json`.
+  If any script has environment variables, which may hold passwords, it asks
+  whether to include them.
+- **The same list on several computers**, through a folder in Dropbox or
+  anything else that syncs. What you add, change or remove on one reaches the
+  others; the latest change to each script wins. Each computer keeps its own
+  Python, environment variables and automatic start, so nothing starts twice.
+- Paths are saved relative to Dropbox or the home folder, so both work between
+  a Mac and a PC.
+- The settings are split into pages.
+
 ## v1.1.0 — 2026-12-24
 
 Settings, updates from inside the app, and a review of everything after three

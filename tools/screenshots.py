@@ -344,7 +344,7 @@ def main() -> None:
         save_still(dialog, "Arguments · convert.py", dark, f"arguments-{suffix}.png")
         dialog.close()
 
-        dialog = SettingsDialog(still.settings, store, still.updater, still)
+        dialog = SettingsDialog(still.settings, store, still.updater, still.sync, still)
         dialog.show()
         pump(0.3)
         save_still(dialog, "Settings", dark, f"settings-{suffix}.png")

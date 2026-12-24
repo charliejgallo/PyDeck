@@ -71,6 +71,8 @@ def main() -> int:
         if script.id not in adopted and (script.autostart or script.id in cut_short):
             supervisor.start(script)
 
+    window.sync.start()      # after adopting: what is running is not removed
+
     if not (options.background and settings.login_in_background):
         window.show()
     if updated:

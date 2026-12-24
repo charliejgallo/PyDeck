@@ -5,7 +5,9 @@ import contextlib
 import json
 import os
 import shutil
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -33,6 +35,7 @@ class Script:
     cwd: str = ""
     env: dict[str, str] = field(default_factory=dict)
     autostart: bool = False
+    modified: float = 0.0       # last edited, to know which computer has the news (see portable.py)
 
     @classmethod
     def from_path(cls, path: str, default_interpreter: str) -> "Script":
@@ -42,6 +45,7 @@ class Script:
             name=Path(resolved).name,
             interpreter=find_venv_python(resolved) or default_interpreter,
             cwd=str(Path(resolved).parent),
+            modified=time.time(),
         )
 
     @property
@@ -76,6 +80,10 @@ class ScriptStore:
 
     def __init__(self) -> None:
         self.scripts: list[Script] = []
+        # Portable path -> when it was taken out of the list, so that another
+        # computer's copy of the list does not bring it back.
+        self.removed: dict[str, float] = {}
+        self.saved: Callable[[], None] = lambda: None
         self.load()
 
     def load(self) -> None:
@@ -95,19 +103,24 @@ class ScriptStore:
             except (OSError, ValueError, TypeError, AttributeError):
                 self.scripts = []
 
-    @staticmethod
-    def _read(path: Path) -> list[Script]:
+    def _read(self, path: Path) -> list[Script]:
         data = json.loads(path.read_text(encoding="utf-8"))
+        self.removed = {str(key): float(when) for key, when in data.get("removed", {}).items()}
         return [Script(**{k: v for k, v in item.items() if k in Script.__dataclass_fields__})
                 for item in data["scripts"]]
 
     def _payload(self) -> dict:
-        return {"scripts": [asdict(s) for s in self.scripts]}
+        return {"scripts": [asdict(s) for s in self.scripts], "removed": self.removed}
 
     def save(self) -> None:
         with contextlib.suppress(OSError):
             shutil.copy2(config.SCRIPTS_FILE, config.SCRIPTS_FILE.with_suffix(".json.bak"))
         config.write_atomic(config.SCRIPTS_FILE, self._payload())
+        self.saved()
+
+    def _note_removal(self, script: Script) -> None:
+        from .portable import to_portable       # it needs this module to load
+        self.removed[to_portable(script.path)] = time.time()
 
     def get(self, script_id: str) -> Script | None:
         return next((s for s in self.scripts if s.id == script_id), None)
@@ -124,12 +137,17 @@ class ScriptStore:
     def replace(self, script: Script) -> None:
         """Swap in an edited copy of a script, keeping its place in the list."""
         index = next(i for i, s in enumerate(self.scripts) if s.id == script.id)
+        if self.scripts[index].path != script.path:
+            self._note_removal(self.scripts[index])
+        script.modified = time.time()
         self.scripts[index] = script
         self.save()
 
     def remove(self, script_id: str) -> None:
-        self.scripts = [s for s in self.scripts if s.id != script_id]
-        self.save()
+        if (script := self.get(script_id)) is not None:
+            self._note_removal(script)
+            self.scripts.remove(script)
+            self.save()
 
     def move(self, script_id: str, delta: int) -> None:
         index = next((i for i, s in enumerate(self.scripts) if s.id == script_id), None)
