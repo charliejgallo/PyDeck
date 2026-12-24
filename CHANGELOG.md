@@ -4,8 +4,61 @@ Newest first. Versions are git tags; the release notes on GitHub are the
 section of this file for that tag. What is under Unreleased is on `main` and
 not yet in a release.
 
-## Unreleased
+## v1.1.0 — 2026-12-24
 
+Settings, updates from inside the app, and a review of everything after three
+months of daily use.
+
+### New
+
+- **Settings** (⌘, or the gear): open at login, with or without the window;
+  show or hide the menu bar / tray icon and, on a Mac, the Dock icon; light or
+  dark; language; what to do with running scripts when quitting; default
+  Python; notifications; and how much the logs take up.
+- **Updates from inside PyDeck.** Once a day it asks GitHub for the latest
+  release (it can be turned off) and shows a button if there is a newer one.
+  Installing takes one click and your scripts keep running through it. The
+  download is checked against the SHA-256 GitHub publishes, and the previous
+  version is kept in the data folder, under `updates/previous`. To get this
+  version you still have to download it by hand.
+- **After the computer restarts**, PyDeck can start the scripts that were
+  running. Off by default.
+- **About PyDeck**, with the credits and links to the project.
+- The window follows the system when it changes between light and dark.
+- `.pyw` files can be added too.
+
+### Fixed
+
+- **A damaged script list lost everything.** If `scripts.json` was cut short,
+  PyDeck started empty and the next change overwrote it. Writes can no longer
+  be cut short, there is a backup, and it is used.
+- **Stop left a process behind** if the script ended at once but a child of its
+  ignored the signal. A stop now ends when the whole tree has.
+- **Scripts could not find Homebrew's programs** (`ffmpeg`, `node`…) under
+  PyDeck while they did in a terminal: macOS gives apps a much shorter `PATH`.
+- **Two PyDecks at once** overwrote each other's list of running scripts. The
+  second one now just shows the first one's window.
+- A script failing while another one's dialog was open raised an error.
+- Editing the path of a running script made PyDeck lose track of it when it was
+  reopened.
+- Any crash was taken for "missing arguments" if an earlier run had that error.
+- Restarting a script no longer freezes the window until it has stopped.
+- Logs are rotated at 8 MB while the script runs, not only when it starts, and
+  are deleted along with their script. On Windows, clearing the log of a
+  running script left a hole of zeros in it.
+- Accents, emoji and colour codes split between two reads came out garbled.
+- CPU and memory include the script's child processes, which is where a
+  server's work is — and, on Windows, any script that runs in a venv.
+- The badge prefers the port the script printed a link to, and never leads to
+  another machine.
+- Messages in the status bar disappeared within a second.
+- Scripts no longer inherit PyInstaller's own variables or, on Windows, its DLL
+  folder.
+- PyDeck does less while its window is closed.
+
+### Changed
+
+- The language moved from the *File* menu to the settings.
 - Dependencies are pinned to the exact versions v1.0.0 was built and tested
   with (PySide6 6.11.2, psutil 7.2.2, PyInstaller 6.22.3), so later builds
   don't silently pick up new releases. Packaging now installs

@@ -1,13 +1,13 @@
 """PyDeck's main window: the script list, the logs and the tray icon."""
 from __future__ import annotations
 
-import sys
+import contextlib
 import time
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QProcess, QSize, Qt, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QGuiApplication, QKeySequence
+from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu,
     QMessageBox, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QVBoxLayout,
@@ -18,11 +18,17 @@ from .. import argspec, config, icons, osutil
 from ..i18n import tr
 from ..store import Script, ScriptStore
 from ..supervisor import Supervisor
+from ..updater import Updater
+from .about import AboutDialog
 from .args_dialog import ArgsDialog
 from .cards import ScriptCard
 from .dialogs import ScriptDialog
 from .log_pane import LogPane
-from .theme import colors, stylesheet
+from .settings_dialog import SettingsDialog
+from .theme import apply_appearance, colors, stylesheet
+from .update_dialog import UpdateDialog
+
+PYTHON_FILES = (".py", ".pyw")
 
 # What argparse prints when a script dies for lack of arguments.
 ARGPARSE_ERRORS = (
@@ -33,18 +39,27 @@ ARGPARSE_ERRORS = (
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, store: ScriptStore, supervisor: Supervisor, settings: config.Settings) -> None:
+    def __init__(self, store: ScriptStore, supervisor: Supervisor, settings: config.Settings,
+                 updater: Updater | None = None) -> None:
         super().__init__()
         self.store = store
         self.supervisor = supervisor
         self.settings = settings
-        self.colors = colors(QGuiApplication.palette())
+        self.updater = updater or Updater(settings, self)
+        apply_appearance(settings.appearance)
+        self.colors = colors(settings.appearance)
         self.cards: dict[str, ScriptCard] = {}
         self.exit_codes: dict[str, int | None] = {}
         self.selected_id: str | None = None
         self._tray_signature: tuple = ()
         self._last_tray_use = 0.0
         self._quitting = False
+        self._shown_once = False
+        self._dock_icon = True                    # what the system shows now
+        self._restarting: set[str] = set()        # stopping, to be started again
+        self._removed: dict[str, Script] = {}     # stopping, to be forgotten
+        self._announced = ""                      # the last update notified about
+        self._settings_dialog: SettingsDialog | None = None
 
         self.setWindowTitle("PyDeck")
         self.setMinimumSize(760, 460)
@@ -59,6 +74,8 @@ class MainWindow(QMainWindow):
         supervisor.updated.connect(self.refresh)
         supervisor.script_exited.connect(self._on_exit)
         supervisor.error.connect(self._on_error)
+        self.updater.checked.connect(self._on_update_checked)
+        QGuiApplication.styleHints().colorSchemeChanged.connect(lambda _scheme: self.apply_theme())
 
         self.rebuild_cards()
         self._restore_geometry()
@@ -83,6 +100,22 @@ class MainWindow(QMainWindow):
         self.stop_all_button.setCursor(Qt.PointingHandCursor)
         self.stop_all_button.clicked.connect(self.supervisor.stop_all)
 
+        # Only there while a newer version is waiting.
+        self.update_button = QPushButton("")
+        self.update_button.setObjectName("Update")
+        self.update_button.setCursor(Qt.PointingHandCursor)
+        self.update_button.clicked.connect(self.show_update)
+        self.update_button.hide()
+
+        self.settings_button = QPushButton()
+        self.settings_button.setObjectName("IconButton")
+        self.settings_button.setIcon(icons.gear_icon(self.colors["dim"]))
+        self.settings_button.setIconSize(QSize(18, 18))
+        self.settings_button.setFixedSize(32, 32)
+        self.settings_button.setToolTip(tr("Settings"))
+        self.settings_button.setCursor(Qt.PointingHandCursor)
+        self.settings_button.clicked.connect(self.show_settings)
+
         toolbar = QWidget()
         toolbar.setObjectName("Toolbar")
         toolbar_layout = QHBoxLayout(toolbar)
@@ -91,8 +124,10 @@ class MainWindow(QMainWindow):
         toolbar_layout.addWidget(title)
         toolbar_layout.addWidget(self.hint)
         toolbar_layout.addStretch(1)
+        toolbar_layout.addWidget(self.update_button)
         toolbar_layout.addWidget(self.stop_all_button)
         toolbar_layout.addWidget(add_button)
+        toolbar_layout.addWidget(self.settings_button)
 
         self.cards_container = QWidget()
         self.cards_layout = QVBoxLayout(self.cards_container)
@@ -131,7 +166,9 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(toolbar)
         root_layout.addWidget(self.splitter, 1)
         self.setCentralWidget(root)
-        self.statusBar().showMessage(tr("Ready"))
+        # A label of its own: messages cover it for a while and then it is back.
+        self.summary = QLabel("")
+        self.statusBar().addWidget(self.summary)
 
     def _build_menubar(self) -> None:
         file_menu = self.menuBar().addMenu(tr("File"))
@@ -146,15 +183,19 @@ class MainWindow(QMainWindow):
         stop_all_action.triggered.connect(self.supervisor.stop_all)
         file_menu.addAction(stop_all_action)
 
-        # Language names are written in their own language, so they are not translated.
-        language_menu = file_menu.addMenu(tr("Language"))
-        languages = QActionGroup(self)
-        for code, label in (("", tr("Automatic")), ("en", "English"), ("es", "Español")):
-            action = QAction(label, self, checkable=True)
-            action.setChecked(self.settings.language == code)
-            action.triggered.connect(lambda _checked, c=code: self._set_language(c))
-            languages.addAction(action)
-            language_menu.addAction(action)
+        file_menu.addSeparator()
+        # On a Mac these three go to the PyDeck menu, where they belong.
+        for text, slot, role in (
+            (tr("Settings…"), self.show_settings, QAction.PreferencesRole),
+            (tr("Check for updates…"), self.check_updates, QAction.ApplicationSpecificRole),
+            (tr("About PyDeck"), self.show_about, QAction.AboutRole),
+        ):
+            action = QAction(text, self)
+            action.setMenuRole(role)
+            action.triggered.connect(slot)
+            file_menu.addAction(action)
+            if role == QAction.PreferencesRole:
+                action.setShortcut(QKeySequence("Ctrl+,"))
 
         quit_action = QAction(tr("Quit PyDeck"), self)
         quit_action.setShortcut(QKeySequence.Quit)
@@ -170,7 +211,7 @@ class MainWindow(QMainWindow):
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self._on_tray_activated)
         self._rebuild_tray_menu(force=True)
-        self.tray.show()
+        self.tray.setVisible(self.settings.show_tray_icon)
 
         # Clicking the Dock icon brings the hidden window back. That is a macOS
         # convention; on Windows the way back is the tray icon.
@@ -219,6 +260,9 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def refresh(self) -> None:
+        self._rebuild_tray_menu()
+        if self.isHidden() and self._shown_once:
+            return          # nobody is looking: showEvent() catches up
         for script_id, card in self.cards.items():
             card.set_state(
                 self.supervisor.info(script_id),
@@ -234,7 +278,7 @@ class MainWindow(QMainWindow):
         parts = [tr("{running} of {total} running", running=running, total=total)]
         if web:
             parts.append(tr("{count} with a web server", count=web))
-        self.statusBar().showMessage("  ·  ".join(parts))
+        self.summary.setText("  ·  ".join(parts))
         self.stop_all_button.setEnabled(running > 0)
         if running == 0:
             self.hint.setText("")
@@ -242,7 +286,22 @@ class MainWindow(QMainWindow):
             self.hint.setText(tr("· 1 active"))
         else:
             self.hint.setText(tr("· {count} active", count=running))
-        self._rebuild_tray_menu()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._shown_once = True
+        self.refresh()
+        self.log_pane.tail()
+
+    def apply_theme(self) -> None:
+        """Repaint after the system, or the setting, went from light to dark."""
+        wanted = colors(self.settings.appearance)
+        if wanted is self.colors:
+            return
+        self.colors = wanted
+        self.setStyleSheet(stylesheet(wanted))
+        self.settings_button.setIcon(icons.gear_icon(wanted["dim"]))
+        self.rebuild_cards()
 
     def select_script(self, script_id: str) -> None:
         if script_id == self.selected_id:
@@ -255,14 +314,14 @@ class MainWindow(QMainWindow):
 
     def add_scripts(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, tr("Choose one or more Python scripts"), str(Path.home()), "Python (*.py)"
+            self, tr("Choose one or more Python scripts"), str(Path.home()), "Python (*.py *.pyw)"
         )
         self._add_paths(paths)
 
     def _add_paths(self, paths: list[str]) -> None:
         added: list[Script] = []
         for path in paths:
-            if not path.endswith(".py") or self.store.has_path(path):
+            if not path.endswith(PYTHON_FILES) or self.store.has_path(path):
                 continue
             added.append(self.store.add(Script.from_path(path, self.settings.default_interpreter)))
         if added:
@@ -280,12 +339,12 @@ class MainWindow(QMainWindow):
             self.select_script(script_id)
 
     def restart_script(self, script_id: str) -> None:
+        """Stop it, and start it again when it is gone (see _on_exit): waiting here would freeze the window."""
         if self.supervisor.is_running(script_id):
+            self._restarting.add(script_id)
             self.supervisor.stop(script_id)
-            if not self.supervisor.wait_for_stopped(script_id, config.STOP_GRACE_SECONDS + 3):
-                self.statusBar().showMessage(tr("Could not stop it; try “Force quit”"), 5000)
-                return
-        self.start_script(script_id)
+        else:
+            self.start_script(script_id)
 
     def remove_script(self, script_id: str) -> None:
         script = self.store.get(script_id)
@@ -299,12 +358,23 @@ class MainWindow(QMainWindow):
             )
             if answer != QMessageBox.Yes:
                 return
+            self._restarting.discard(script_id)
             self.supervisor.stop(script_id)
         self.store.remove(script_id)
+        if not self.supervisor.is_running(script_id):
+            self._delete_logs(script)           # else _on_exit does, once it has stopped writing
+        else:
+            self._removed[script_id] = script
         self.exit_codes.pop(script_id, None)
         if self.selected_id == script_id:
             self.selected_id = None
         self.rebuild_cards()
+
+    @staticmethod
+    def _delete_logs(script: Script) -> None:
+        for path in script.log_files:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
 
     def _apply_edit(self, updated: Script) -> None:
         self.store.replace(updated)
@@ -388,13 +458,21 @@ class MainWindow(QMainWindow):
         self.exit_codes[script_id] = None if requested else exit_code
         script = self.store.get(script_id)
         if script is None:
+            if (removed := self._removed.pop(script_id, None)) is not None:
+                self._delete_logs(removed)
             return
         self.refresh()
+        if script_id in self._restarting:
+            self._restarting.discard(script_id)
+            self.start_script(script_id)
+            return
         if requested or exit_code in (None, 0):
             return
         if self._missing_args_error(script):
-            self._offer_args(script)
-        else:
+            # Later, not here: this runs inside the supervisor's poll, and the
+            # dialog would keep it from finishing for as long as it is open.
+            QTimer.singleShot(0, lambda: self._offer_args(script))
+        elif self.settings.notify_failures:
             self.tray.showMessage(
                 "PyDeck", tr("“{name}” exited with code {code}", name=script.name, code=exit_code),
                 QSystemTrayIcon.Warning, 4000,
@@ -409,6 +487,7 @@ class MainWindow(QMainWindow):
                 tail = handle.read().decode("utf-8", "replace").lower()
         except OSError:
             return False
+        tail = tail.rpartition("▶ ")[2]      # only this run, not what earlier ones printed
         return "usage:" in tail and any(hint in tail for hint in ARGPARSE_ERRORS)
 
     def _offer_args(self, script: Script) -> None:
@@ -457,7 +536,7 @@ class MainWindow(QMainWindow):
             running = info is not None
             label = f"{'●' if running else '○'}  {script.name}"
             if info and info.ports:
-                label += f"   :{info.ports[0]}"
+                label += f"   :{info.main_port}"
             action = self.tray_menu.addAction(label)
             action.triggered.connect(
                 (lambda sid: (lambda: self.supervisor.stop(sid)))(script.id) if running
@@ -468,6 +547,12 @@ class MainWindow(QMainWindow):
         stop_action = self.tray_menu.addAction(tr("Stop all"))
         stop_action.setEnabled(bool(self.supervisor.running_ids()))
         stop_action.triggered.connect(self.supervisor.stop_all)
+        self.tray_menu.addSeparator()
+        if self.updater.release is not None:
+            self.tray_menu.addAction(
+                tr("Update to {version}…", version=self.updater.release.version)).triggered.connect(self.show_update)
+        self.tray_menu.addAction(tr("Settings…")).triggered.connect(self.show_settings)
+        self.tray_menu.addAction(tr("About PyDeck")).triggered.connect(self.show_about)
         quit_action = self.tray_menu.addAction(tr("Quit PyDeck"))
         quit_action.triggered.connect(self.request_quit)
 
@@ -483,12 +568,11 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
-        if any(u.toLocalFile().endswith(".py") for u in urls):
+        if any(u.toLocalFile().endswith(PYTHON_FILES) for u in urls):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:  # noqa: N802
-        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile().endswith(".py")]
-        self._add_paths(paths)
+        self._add_paths([u.toLocalFile() for u in event.mimeData().urls()])
         event.acceptProposedAction()
 
     # ------------------------------------------------------------ close & quit
@@ -511,8 +595,11 @@ class MainWindow(QMainWindow):
             event.accept()
             return
         event.ignore()
+        if not self.settings.reachable_when_hidden:
+            QTimer.singleShot(0, self.request_quit)     # hidden, there would be no way back
+            return
         self.hide()
-        if self.supervisor.running_ids():
+        if self.supervisor.running_ids() and self.settings.show_tray_icon:
             title = (tr("PyDeck is still in the menu bar") if osutil.IS_MACOS
                      else tr("PyDeck is still in the system tray"))
             self.tray.showMessage(
@@ -520,37 +607,31 @@ class MainWindow(QMainWindow):
                 QSystemTrayIcon.Information, 3500,
             )
 
-    def _set_language(self, code: str) -> None:
-        if code == self.settings.language:
-            return
-        self.settings.language = code
-        self.settings.save()
-        box = QMessageBox(self)
-        box.setWindowTitle(tr("Language"))
-        box.setText(tr("PyDeck will switch language the next time it opens."))
-        box.setInformativeText(tr("Your scripts keep running across the restart."))
-        restart = box.addButton(tr("Restart now"), QMessageBox.AcceptRole)
-        box.addButton(tr("Later"), QMessageBox.RejectRole)
-        box.exec()
-        if box.clickedButton() is restart:
-            self._restart()
+    def quit_by_system(self) -> None:
+        """Quit from the Dock, or the Mac shutting down: there is nobody to ask."""
+        self._prepare_quit(stop=self.settings.when_quitting == "stop")
 
-    def _restart(self) -> None:
-        """Quit and open again. The new instance adopts the scripts left running."""
-        if getattr(sys, "frozen", False):
-            program, args = sys.executable, sys.argv[1:]
-        else:
-            program, args = sys.executable, [str(Path(sys.argv[0]).resolve()), *sys.argv[1:]]
+    def _prepare_quit(self, stop: bool = False) -> None:
+        if self._quitting:
+            return
         self._quitting = True
+        if stop and self.supervisor.running_ids():
+            self.supervisor.stop_all()
+            self.supervisor.wait_for_all_stopped(config.STOP_GRACE_SECONDS + 3)
         self.supervisor.save_state()
         self._save_geometry()
         self.tray.hide()
-        QProcess.startDetached(program, args)
+
+    def restart_app(self) -> None:
+        """Quit and open again. The new instance adopts the scripts left running."""
+        self._prepare_quit()
+        osutil.relaunch("--wait")
         QApplication.quit()
 
     def request_quit(self) -> None:
         running = self.supervisor.running_ids()
-        if running and self.settings.confirm_quit_with_running:
+        choice = self.settings.when_quitting if running else "leave"
+        if choice == "ask":
             box = QMessageBox(self)
             box.setWindowTitle(tr("Quit PyDeck"))
             box.setText(tr("There are {count} script(s) running.", count=len(running)))
@@ -561,15 +642,83 @@ class MainWindow(QMainWindow):
             stop = box.addButton(tr("Stop all and quit"), QMessageBox.DestructiveRole)
             box.addButton(tr("Cancel"), QMessageBox.RejectRole)
             box.exec()
-            clicked = box.clickedButton()
-            if clicked is stop:
-                self.supervisor.stop_all()
-                self.supervisor.wait_for_all_stopped()
-            elif clicked is not leave:
+            if box.clickedButton() not in (leave, stop):
                 return
+            choice = "stop" if box.clickedButton() is stop else "leave"
+        self._prepare_quit(stop=choice == "stop")
+        QApplication.quit()
 
-        self._quitting = True
-        self.supervisor.save_state()
-        self._save_geometry()
-        self.tray.hide()
+    # ------------------------------------------------- settings, about, updates
+
+    def show_settings(self) -> None:
+        self.show_window()
+        if self._settings_dialog is not None:
+            self._settings_dialog.raise_()
+            self._settings_dialog.activateWindow()
+            return
+        dialog = self._settings_dialog = SettingsDialog(self.settings, self.store, self.updater, self)
+        dialog.changed.connect(self.apply_settings)
+        dialog.restart_requested.connect(self.restart_app)
+        dialog.update_requested.connect(self.show_update)
+        dialog.finished.connect(self._on_settings_closed)
+        dialog.show()
+
+    def _on_settings_closed(self) -> None:
+        self._settings_dialog.deleteLater()
+        self._settings_dialog = None
+
+    def apply_settings(self) -> None:
+        self.settings.save()
+        if self.tray.isVisible() != self.settings.show_tray_icon:
+            self.tray.setVisible(self.settings.show_tray_icon)
+        self.apply_dock_icon()
+        apply_appearance(self.settings.appearance)
+        self.apply_theme()
+
+    def apply_dock_icon(self) -> None:
+        if QGuiApplication.platformName() != "cocoa" or self._dock_icon == self.settings.show_dock_icon:
+            return
+        self._dock_icon = self.settings.show_dock_icon
+        osutil.set_dock_icon(self._dock_icon)
+        if not self.isHidden():
+            # Leaving the Dock sends the app to the back: bring it forward again.
+            QTimer.singleShot(100, lambda: (self._settings_dialog or self).activateWindow())
+
+    def show_about(self) -> None:
+        self.show_window()
+        AboutDialog(self.colors, self).exec()
+
+    def check_updates(self) -> None:
+        """From the menu: the answer shows in the settings, whatever it is."""
+        self.show_settings()
+        self._settings_dialog.check_now()
+
+    def _on_update_checked(self) -> None:
+        release = self.updater.release
+        self.update_button.setVisible(release is not None)
+        self._rebuild_tray_menu(force=True)
+        if release is None:
+            return
+        self.update_button.setText(tr("Update to {version}…", version=release.version))
+        if self.isHidden() and self._announced != release.version and self.settings.show_tray_icon:
+            self._announced = release.version
+            self.tray.showMessage("PyDeck", tr("PyDeck {version} is available", version=release.version),
+                                  QSystemTrayIcon.Information, 5000)
+
+    def show_update(self) -> None:
+        if self.updater.release is None or self.updater.busy:
+            return
+        self.show_window()
+        dialog = UpdateDialog(self.updater, self.colors, self._settings_dialog or self)
+        dialog.install_requested.connect(self._install_update)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _install_update(self) -> None:
+        try:
+            self.updater.install()
+        except OSError as exc:
+            QMessageBox.warning(self, tr("Update PyDeck"), tr("It could not be updated: {error}", error=exc))
+            return
+        self._prepare_quit()
         QApplication.quit()

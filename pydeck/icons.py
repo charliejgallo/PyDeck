@@ -59,6 +59,21 @@ def plus_icon(color: str = "#ffffff") -> QIcon:
     return QIcon(pixmap)
 
 
+def gear_icon(color: str = "#8a8f98") -> QIcon:
+    pixmap, painter = _canvas()
+    painter.translate(64, 64)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QBrush(QColor(color)))
+    for _ in range(8):
+        painter.drawRoundedRect(QRectF(-9, -50, 18, 24), 5, 5)
+        painter.rotate(45)
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(QColor(color), 17))
+    painter.drawEllipse(QPointF(0, 0), 27, 27)
+    painter.end()
+    return QIcon(pixmap)
+
+
 def _deck_glyph(painter: QPainter, color: QColor, accent: QColor) -> None:
     """Three stacked cards with a play sign on top: the PyDeck mark."""
     painter.setPen(Qt.NoPen)

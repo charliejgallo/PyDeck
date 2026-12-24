@@ -84,8 +84,21 @@ scripts that use argparse: a server that doesn't would ignore the flag and
 start. So it first reads the source and only runs `--help` if the script
 actually imports argparse; otherwise you get a plain text field.
 
-**English and Spanish**, following the system's language or chosen in
-*File → Language*.
+**It fits in.** PyDeck can open when you log in, without its window, live only
+in the menu bar or only in the Dock, and start the scripts that were running
+when the computer restarted. Light or dark, in English or Spanish, following
+the system unless you say otherwise.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/settings-dark.png">
+    <img src="docs/img/settings-light.png" width="460" alt="The settings: open at login, menu bar and Dock icons, appearance, language, what to do with scripts when quitting, default Python, logs and updates.">
+  </picture>
+</p>
+
+**It updates itself.** Once a day it asks GitHub whether there is a newer
+version — nothing else is sent, and it can be turned off — and if there is, one
+click installs it. Your scripts keep running through the update.
 
 ## Download
 
@@ -155,9 +168,10 @@ there.
 | Stop | `SIGTERM` to the process group, `SIGKILL` 6 s later | the process tree is terminated |
 | Icon | in the menu bar | in the system tray |
 
-The data folder holds `scripts.json` (the list), `state.json` (what is
-running, for adopting it later), `settings.json` and one log per script in
-`logs/`, rotated at 8 MB. Set `PYDECK_HOME` to another folder to run an
+The data folder holds `scripts.json` (the list, with a `.bak`), `state.json`
+(what is running, for adopting it later), `settings.json`, one log per script
+in `logs/`, rotated at 8 MB, and the version before the last update in
+`updates/previous`. Set `PYDECK_HOME` to another folder to run an
 instance that doesn't touch your list.
 
 ## How it works
@@ -182,6 +196,16 @@ A few details, for the curious and for whoever touches the code.
   the app's environment. Passed on, they would make your scripts load the
   bundle's libraries instead of their own, so they are removed before each
   launch.
+- **PATH.** macOS starts apps with a `PATH` of four system folders. Homebrew's
+  and `~/.local/bin` are added for your scripts, as a terminal would have them.
+- **Updating.** The download is compared with the SHA-256 digest in GitHub's
+  release data and unpacked next to the logs. Then a small shell or PowerShell
+  script waits for PyDeck to quit, swaps the app, puts the old one back if
+  anything fails, and opens it. Neither build is signed with a developer
+  certificate, so what vouches for an update is GitHub: its HTTPS and its
+  digest.
+- **Opening at login** is a LaunchAgent on a Mac and an entry in the user's
+  `Run` registry key on Windows. Both are gone when you turn it off.
 - **Arguments on Windows.** `shlex.split` in POSIX mode eats backslashes —
   `C:\Users\me` comes out as `C:Usersme` — so arguments are split and quoted
   with each system's rules. A test sends a path with spaces and backslashes
@@ -192,6 +216,8 @@ A few details, for the curious and for whoever touches the code.
 | File | What it does |
 |---|---|
 | [`pydeck/supervisor.py`](pydeck/supervisor.py) | starts, watches, stops and adopts the processes |
+| [`pydeck/updater.py`](pydeck/updater.py) | looks for a new version, downloads, checks and installs it |
+| [`pydeck/single.py`](pydeck/single.py) | keeps it to one PyDeck at a time |
 | [`pydeck/argspec.py`](pydeck/argspec.py) | reads a script's `--help` into a list of arguments |
 | [`pydeck/osutil.py`](pydeck/osutil.py) | everything that differs between macOS and Windows |
 | [`pydeck/store.py`](pydeck/store.py) | the script list and how it is saved |
@@ -207,8 +233,9 @@ A few details, for the curious and for whoever touches the code.
 ```
 
 The tests launch real processes — servers in child processes, a script that
-ignores `SIGTERM`, one that is adopted by a second supervisor — and run on
-macOS and Windows in CI. One of them parses the code for every string passed to
+ignores `SIGTERM`, one that is adopted by a second supervisor — and the script
+that installs an update, on a stand-in for the app. They run on macOS and
+Windows in CI. One of them parses the code for every string passed to
 `tr()` and fails if it has no Spanish translation.
 
 Dependencies are pinned to exact versions, so a build made a year from now
@@ -222,8 +249,14 @@ The images in this README come from `.venv/bin/python tools/screenshots.py`,
 which runs the examples in a throwaway home folder and captures the real
 windows offscreen.
 
+## Credits
+
+Made by [Charlie Gallo](https://github.com/charliejgallo) and
+[Claude](https://claude.com/claude-code), Anthropic's AI model.
+
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). PyDeck uses [Qt](https://www.qt.io) through
+PySide6, under the LGPL.
 
 Not related to [pydeck](https://pydeck.gl), the deck.gl bindings for Python.

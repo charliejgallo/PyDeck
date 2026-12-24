@@ -1,7 +1,8 @@
 """Colour palette and stylesheet, consistent in light and dark mode."""
 from __future__ import annotations
 
-from PySide6.QtGui import QPalette
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication, QPalette
 
 DARK = {
     "bg": "#1c1f26",
@@ -38,12 +39,21 @@ LIGHT = {
 }
 
 
-def is_dark(palette: QPalette) -> bool:
-    return palette.color(QPalette.Window).lightness() < 128
+SCHEMES = {"light": Qt.ColorScheme.Light, "dark": Qt.ColorScheme.Dark}
 
 
-def colors(palette: QPalette) -> dict[str, str]:
-    return DARK if is_dark(palette) else LIGHT
+def apply_appearance(appearance: str) -> None:
+    """Make Qt's own widgets and the window frames follow the setting."""
+    QGuiApplication.styleHints().setColorScheme(SCHEMES.get(appearance, Qt.ColorScheme.Unknown))
+
+
+def colors(appearance: str = "system") -> dict[str, str]:
+    scheme = SCHEMES.get(appearance) or QGuiApplication.styleHints().colorScheme()
+    if scheme == Qt.ColorScheme.Unknown:
+        dark = QGuiApplication.palette().color(QPalette.Window).lightness() < 128
+    else:
+        dark = scheme == Qt.ColorScheme.Dark
+    return DARK if dark else LIGHT
 
 
 def stylesheet(c: dict[str, str]) -> str:
@@ -99,8 +109,12 @@ def stylesheet(c: dict[str, str]) -> str:
                            border-radius: 7px; padding: 6px 14px; font-weight: 600; }}
     QPushButton#Primary:hover {{ background: {c['accent']}; }}
     QPushButton#Primary:disabled {{ background: {c['border']}; color: {c['faint']}; }}
+    QPushButton#Update {{ background: transparent; color: {c['green']}; font-weight: 600;
+                          border: 1px solid {c['green']}; border-radius: 7px; padding: 5px 12px; }}
+    QPushButton#Update:hover {{ background: {c['green']}; color: #ffffff; }}
     QPushButton#Ghost {{ background: transparent; border: 1px solid {c['border']};
                          border-radius: 7px; padding: 5px 12px; }}
+    QPushButton#Ghost:disabled {{ color: {c['faint']}; }}
     QPushButton#Ghost:hover {{ background: {c['card_hover']}; }}
 
     #LogHeader {{ background: {c['panel']}; border-bottom: 1px solid {c['border']}; }}
@@ -110,12 +124,20 @@ def stylesheet(c: dict[str, str]) -> str:
                               border: none; padding: 8px;
                               selection-background-color: {c['accent']}; }}
 
+    #AboutName {{ font-size: 19px; font-weight: 600; }}
+    #SettingsBox {{ background: {c['card']}; border: 1px solid {c['border']}; border-radius: 10px; }}
+    QCheckBox:disabled, QLabel:disabled {{ color: {c['faint']}; }}
+    #Notes {{ background: {c['card']}; border: 1px solid {c['border']}; border-radius: 8px; padding: 6px; }}
+    QProgressBar {{ background: {c['border']}; border: none; border-radius: 3px; }}
+    QProgressBar::chunk {{ background: {c['accent']}; border-radius: 3px; }}
+
     #Empty {{ color: {c['faint']}; font-size: 13px; }}
     QSplitter::handle {{ background: {c['border']}; width: 1px; }}
     QStatusBar {{ background: {c['panel']}; color: {c['dim']};
                   border-top: 1px solid {c['border']}; }}
     QLineEdit, QComboBox {{ background: {c['panel']}; border: 1px solid {c['border']};
                             border-radius: 6px; padding: 5px 8px; }}
+    QComboBox::drop-down {{ border: none; width: 24px; }}
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
     QScrollBar::handle:vertical {{ background: {c['border']}; border-radius: 5px;
                                    min-height: 30px; }}

@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,35 +23,29 @@ from . import config, osutil
 from .i18n import tr
 from .store import Script
 
-URL_RE = re.compile(r"https?://[\w.\-]+(?::\d+)?(?:/[^\s'\"<>)]*)?")
+# Only addresses of this machine: a script may well print the URL of someone
+# else's API, and the badge must not lead there.
+URL_RE = re.compile(
+    r"https?://(?:localhost|0\.0\.0\.0|\[::1?\]|127\.[\d.]+|10\.[\d.]+|192\.168\.[\d.]+"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.[\d.]+|[\w\-]+\.local)(?::\d+)?(?:/[^\s'\"<>)]*)?")
+# How often (in polls) ports and child processes, and log sizes, are looked at.
+SCAN_EVERY = 3
+ROTATE_EVERY = 60
 # Ports opened by Python's own debug runtimes, which are not "the script's server".
 IGNORED_PORTS = {5678, 5679}
-
-# Variables PyInstaller puts into the frozen app that would break child scripts
-# (they would load the bundle's libraries and certificates instead of their own).
-FROZEN_VARS = (
-    "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "LD_LIBRARY_PATH",
-    "PYTHONHOME", "PYTHONPATH", "SSL_CERT_FILE", "QT_PLUGIN_PATH",
-    "QML2_IMPORT_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
-)
 
 
 def build_child_env(script: Script, interpreter: str) -> dict[str, str]:
     """The environment for a child: free of PyInstaller's changes, venv activated."""
-    env = os.environ.copy()
-    if getattr(sys, "frozen", False):
-        env.pop("_MEIPASS2", None)
-        for var in FROZEN_VARS:
-            original = env.pop(f"{var}_ORIG", None)
-            env.pop(var, None)
-            if original:
-                env[var] = original
+    env = osutil.clean_frozen_env()
     env["PYTHONUNBUFFERED"] = "1"
     # Output goes to a log file, and on Windows Python writes files in the ANSI
     # code page (cp1252): a script that prints "→" or an emoji works in a terminal
     # and crashes under PyDeck. This only changes stdin/stdout/stderr, not the
     # script's own open() calls, and a PYTHONIOENCODING you set yourself wins.
     env.setdefault("PYTHONIOENCODING", "utf-8")
+    known = env.get("PATH", "").split(os.pathsep)
+    env["PATH"] = os.pathsep.join([*known, *(d for d in osutil.extra_path_dirs() if d not in known)])
     # An interpreter from a venv gets the venv activated, as `activate` would.
     bin_dir = Path(interpreter).parent
     if (bin_dir.parent / "pyvenv.cfg").is_file():
@@ -69,6 +63,7 @@ class RunInfo:
     pid: int
     create_time: float
     started_at: float
+    path: str = ""        # what was launched; the script's own path may be edited meanwhile
     adopted: bool = False
     cpu: float = 0.0
     memory_mb: float = 0.0
@@ -82,8 +77,13 @@ class RunInfo:
     def primary_url(self) -> str | None:
         if not self.ports:
             return None
-        port = self.ports[0]
+        port = self.main_port
         return self.urls.get(port) or f"http://127.0.0.1:{port}"
+
+    @property
+    def main_port(self) -> int:
+        """The port to show: one the script printed a link to, else the lowest."""
+        return next((port for port in self.ports if port in self.urls), self.ports[0])
 
 
 class Supervisor(QObject):
@@ -100,6 +100,9 @@ class Supervisor(QObject):
         self._running: dict[str, RunInfo] = {}
         self._procs: dict[str, subprocess.Popen] = {}   # only the ones we launched
         self._psutil: dict[str, psutil.Process] = {}
+        self._trees: dict[str, dict[int, psutil.Process]] = {}   # the script and its children
+        # Scripts a restart of the computer cut short (see adopt_previous).
+        self.interrupted: list[str] = []
         self._sniff_offset: dict[str, int] = {}
         self._stopping: dict[str, float] = {}           # script_id -> when to force it
         self._poll_count = 0
@@ -140,7 +143,7 @@ class Supervisor(QObject):
         config.ensure_dirs()
         self._rotate_log(script.log_path)
         try:
-            log_file = open(script.log_path, "ab", buffering=0)
+            log_file = osutil.open_log(script.log_path)
         except OSError as exc:
             self.error.emit(script.id, tr("Could not open the log: {error}", error=exc))
             return False
@@ -156,18 +159,19 @@ class Supervisor(QObject):
         log_file.write(banner.encode())
 
         try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=cwd,
-                env=build_child_env(script, interpreter),
-                stdout=log_file,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                close_fds=True,
-                # Own session on Unix / no console window on Windows: either way
-                # the process outlives PyDeck.
-                **osutil.spawn_kwargs(),
-            )
+            with osutil.clean_dll_search():
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=cwd,
+                    env=build_child_env(script, interpreter),
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    close_fds=True,
+                    # Own session on Unix / no console window on Windows: either way
+                    # the process outlives PyDeck.
+                    **osutil.spawn_kwargs(),
+                )
         except OSError as exc:
             self.error.emit(script.id, tr("Could not start: {error}", error=exc))
             return False
@@ -187,7 +191,8 @@ class Supervisor(QObject):
                 handle.cpu_percent(None)   # the first reading only primes the counter
             except psutil.Error:
                 pass
-        self._running[script.id] = RunInfo(pid=proc.pid, create_time=create_time, started_at=time.time())
+        self._running[script.id] = RunInfo(
+            pid=proc.pid, create_time=create_time, started_at=time.time(), path=script.path)
         self._sniff_offset[script.id] = max(0, script.log_path.stat().st_size - 4096)
 
         self.save_state()
@@ -199,7 +204,10 @@ class Supervisor(QObject):
     def _rotate_log(path: Path) -> None:
         try:
             if path.is_file() and path.stat().st_size > config.LOG_ROTATE_BYTES:
-                path.replace(path.with_suffix(".log.1"))
+                # Copied and emptied, not renamed: a running script keeps writing
+                # to the file it was given, whatever its name.
+                shutil.copyfile(path, config.old_log(path))
+                os.truncate(path, 0)
         except OSError:
             pass
 
@@ -247,13 +255,18 @@ class Supervisor(QObject):
 
     def poll(self) -> None:
         self._poll_count += 1
-        scan_ports = self._poll_count % 3 == 1
+        scan = self._poll_count % SCAN_EVERY == 1
+        rotate = self._poll_count % ROTATE_EVERY == 0
 
         for script_id in list(self._running):
-            info = self._running[script_id]
-            if not self._still_alive(script_id):
-                self._reap(script_id)
+            info = self._running.get(script_id)
+            if info is None:      # gone meanwhile: a slot of _reap's signal may poll too
                 continue
+            if not self._still_alive(script_id):
+                # A stop is done when the whole tree is gone, not just the script.
+                if script_id not in self._stopping or not osutil.group_alive(info.pid):
+                    self._reap(script_id)
+                    continue
 
             # The polite stop's grace period is over: force it.
             deadline = self._stopping.get(script_id)
@@ -261,20 +274,41 @@ class Supervisor(QObject):
                 osutil.terminate_tree(info.pid, force=True)
                 self._stopping[script_id] = time.time() + 3.0
 
-            handle = self._psutil.get(script_id)
-            if handle is not None:
-                try:
-                    with handle.oneshot():
-                        info.cpu = handle.cpu_percent(None)
-                        info.memory_mb = handle.memory_info().rss / (1024 * 1024)
-                except psutil.Error:
-                    pass
-            if scan_ports:
+            if scan:
+                self._scan_tree(script_id)
                 info.ports = self._listening_ports(script_id)
+            self._measure(script_id, info)
+            if rotate:
+                self._rotate_log(config.LOG_DIR / f"{script_id}.log")
 
         self._sniff_logs()
         # Always emitted: even with no state change, CPU, memory and uptime move.
         self.updated.emit()
+
+    def _scan_tree(self, script_id: str) -> None:
+        """Find the script's children, keeping the ones already known (CPU is measured between calls)."""
+        handle = self._psutil.get(script_id)
+        if handle is None:
+            return
+        known = self._trees.get(script_id, {})
+        try:
+            found = [handle, *handle.children(recursive=True)]
+        except psutil.Error:
+            return
+        self._trees[script_id] = {process.pid: known.get(process.pid, process) for process in found}
+
+    def _measure(self, script_id: str, info: RunInfo) -> None:
+        """CPU and memory of the script and its children: a server's work is in its workers,
+        and on Windows a venv's python.exe only launches the real one."""
+        cpu = memory = 0.0
+        for process in self._trees.get(script_id, {}).values():
+            try:
+                with process.oneshot():
+                    cpu += process.cpu_percent(None)
+                    memory += process.memory_info().rss
+            except psutil.Error:
+                continue
+        info.cpu, info.memory_mb = cpu, memory / (1024 * 1024)
 
     def _still_alive(self, script_id: str) -> bool:
         proc = self._procs.get(script_id)
@@ -296,6 +330,7 @@ class Supervisor(QObject):
         requested = script_id in self._stopping
         self._running.pop(script_id, None)
         self._psutil.pop(script_id, None)
+        self._trees.pop(script_id, None)
         self._sniff_offset.pop(script_id, None)
         self._stopping.pop(script_id, None)
         self.save_state()
@@ -305,15 +340,8 @@ class Supervisor(QObject):
 
     def _listening_ports(self, script_id: str) -> list[int]:
         """TCP ports in LISTEN held by the process or its children (reloaders, workers)."""
-        handle = self._psutil.get(script_id)
-        if handle is None:
-            return []
         ports: set[int] = set()
-        try:
-            targets = [handle, *handle.children(recursive=True)]
-        except psutil.Error:
-            return []
-        for proc in targets:
+        for proc in self._trees.get(script_id, {}).values():
             try:
                 conns = proc.net_connections(kind="inet")
             except (psutil.Error, OSError):
@@ -334,6 +362,8 @@ class Supervisor(QObject):
             path = config.LOG_DIR / f"{script_id}.log"
             try:
                 size = path.stat().st_size
+                if size < offset:          # emptied or rotated: start over
+                    offset = 0
                 if size <= offset:
                     continue
                 with open(path, "rb") as handle:
@@ -346,7 +376,7 @@ class Supervisor(QObject):
                 url = match.group(0).rstrip(".,;)")
                 port = self._port_of(url)
                 if port and port not in info.urls:
-                    info.urls[port] = url.replace("0.0.0.0", "127.0.0.1").replace("://[::]", "://127.0.0.1")
+                    info.urls[port] = re.sub(r"://(0\.0\.0\.0|\[::\])", "://127.0.0.1", url)
 
     @staticmethod
     def _port_of(url: str) -> int | None:
@@ -364,22 +394,26 @@ class Supervisor(QObject):
                 "pid": info.pid,
                 "create_time": info.create_time,
                 "started_at": info.started_at,
+                "path": info.path,
             }
             for script_id, info in self._running.items()
         }
         try:
-            tmp = config.STATE_FILE.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(payload, indent=2))
-            tmp.replace(config.STATE_FILE)
+            config.write_atomic(config.STATE_FILE, payload)
         except OSError:
             pass
 
     def adopt_previous(self, scripts: list[Script]) -> list[str]:
-        """Re-attach processes launched by an earlier run of PyDeck."""
+        """Re-attach processes launched by an earlier run of PyDeck.
+
+        Scripts that were running when the computer went down end up in
+        `interrupted`; ones that ended on their own meanwhile do not.
+        """
         try:
-            state = json.loads(config.STATE_FILE.read_text())
-        except (OSError, ValueError):
+            state = dict(json.loads(config.STATE_FILE.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
             return []
+        booted = psutil.boot_time()
 
         by_id = {s.id: s for s in scripts}
         adopted: list[str] = []
@@ -389,6 +423,10 @@ class Supervisor(QObject):
                 continue
             pid = int(entry.get("pid", 0))
             create_time = float(entry.get("create_time", 0))
+            path = entry.get("path") or script.path
+            if create_time < booted:
+                self.interrupted.append(script_id)
+                continue
             if not pid or not psutil.pid_exists(pid):
                 continue
             try:
@@ -396,7 +434,7 @@ class Supervisor(QObject):
                 # Guard against PID reuse: same start instant and same script.
                 if abs(handle.create_time() - create_time) > 1.0:
                     continue
-                if script.path not in " ".join(handle.cmdline()):
+                if path not in " ".join(handle.cmdline()):
                     continue
                 handle.cpu_percent(None)
             except psutil.Error:
@@ -407,6 +445,7 @@ class Supervisor(QObject):
                 pid=pid,
                 create_time=create_time,
                 started_at=float(entry.get("started_at", time.time())),
+                path=path,
                 adopted=True,
             )
             log_size = script.log_path.stat().st_size if script.log_path.is_file() else 0

@@ -1,6 +1,7 @@
 """The log pane: follows the selected script's output file as it grows."""
 from __future__ import annotations
 
+import codecs
 import re
 
 from PySide6.QtCore import QTimer
@@ -12,7 +13,9 @@ from ..i18n import tr
 from ..store import Script
 from .widgets import ElidedLabel
 
-ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|[\x00-\x08\x0b\x0c\x0e-\x1f]")
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# The start of an escape sequence, or half a \r\n, at the very end of a read.
+UNFINISHED_RE = re.compile(r"(?:\x1b(?:\[[0-9;?]{0,32}|\][^\x07]{0,256})?|\r)\Z")
 MAX_BLOCKS = 6000
 
 
@@ -24,6 +27,7 @@ class LogPane(QWidget):
         self.script: Script | None = None
         self._offset = 0
         self._placeholder = False   # the view shows "no output yet", not the log
+        self._reset_decoder()
 
         self.title = QLabel("")
         self.title.setObjectName("LogTitle")
@@ -119,16 +123,18 @@ class LogPane(QWidget):
                 chunk = handle.read()
         except OSError:
             return
+        self._reset_decoder()
         text = self._decode(chunk)
         if start > 0:
             # The first line is probably cut in half: drop it and say so.
             text = tr("… (log trimmed)") + "\n" + text.split("\n", 1)[-1]
-        self._offset = size
+        self._offset = start + len(chunk)     # the script may have written meanwhile
+        self._placeholder = False
         self.view.setPlainText(text)
         self._scroll_to_end()
 
     def tail(self) -> None:
-        if self.script is None:
+        if self.script is None or not self.isVisible():
             return
         path = self.script.log_path
         try:
@@ -138,7 +144,12 @@ class LogPane(QWidget):
         if size < self._offset:          # the log was rotated or cleared
             self.view.clear()
             self._offset = 0
+            self._reset_decoder()
         if size == self._offset:
+            return
+        if size - self._offset > config.LOG_PRELOAD_BYTES:
+            # A flood, or a long time hidden: only the end can be read anyway.
+            self._load_tail()
             return
         try:
             with open(path, "rb") as handle:
@@ -182,11 +193,20 @@ class LogPane(QWidget):
 
     # ----------------------------------------------------------------- helpers
 
-    @staticmethod
-    def _decode(chunk: bytes) -> str:
+    def _reset_decoder(self) -> None:
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._pending = ""
+
+    def _decode(self, chunk: bytes) -> str:
+        """Bytes to clean text. What a read cuts in half — a character, a colour
+        code — is kept for the next one."""
+        text = self._pending + self._decoder.decode(chunk)
+        cut = UNFINISHED_RE.search(text)
+        self._pending = cut.group(0) if cut else ""
+        if cut:
+            text = text[:cut.start()]
         # Progress bars' \r become line breaks; QPlainTextEdit shows them as garbage.
-        clean = ANSI_RE.sub(b"", chunk).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        return clean.decode("utf-8", "replace")
+        return ANSI_RE.sub("", text).replace("\r\n", "\n").replace("\r", "\n")
 
     def _scroll_to_end(self) -> None:
         scrollbar = self.view.verticalScrollBar()

@@ -24,7 +24,7 @@ def test_the_main_window_lists_the_scripts(write_script):
     second = write_script("second.py", "print('b')\n")
     window = make_window([first, second])
     assert list(window.cards) == [first.id, second.id]
-    assert window.statusBar().currentMessage() == "0 of 2 running"
+    assert window.summary.text() == "0 of 2 running"
     window._quitting = True
     window.close()
 
@@ -32,7 +32,7 @@ def test_the_main_window_lists_the_scripts(write_script):
 def test_the_main_window_builds_in_spanish(write_script):
     i18n.set_language("es")
     window = make_window([write_script("uno.py", "print(1)\n")])
-    assert window.statusBar().currentMessage() == "0 de 1 corriendo"
+    assert window.summary.text() == "0 de 1 corriendo"
     window._quitting = True
     window.close()
 
@@ -56,6 +56,7 @@ def test_stopping_a_script_does_not_mark_it_as_failed(write_script):
 def test_the_log_placeholder_gives_way_to_the_first_output(write_script):
     script = write_script("quiet.py", "print('x')\n")
     pane = LogPane()
+    pane.show()
     pane.set_script(script)
     assert "no output yet" in pane.view.toPlainText()
 

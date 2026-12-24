@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
+from .. import osutil
 from ..i18n import tr
 from ..store import Script, find_venv_python
 
@@ -94,9 +95,8 @@ class ScriptDialog(QDialog):
                 self.cwd_edit.setText(str(Path(path).parent))
 
     def _pick_interpreter(self) -> None:
-        current = self.interpreter_edit.text().strip()
-        start_dir = str(Path(current).parent) if current else str(Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, tr("Choose the Python interpreter"), start_dir)
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Choose the Python interpreter"), osutil.parent_of(self.interpreter_edit.text()))
         if path:
             self.interpreter_edit.setText(path)
 

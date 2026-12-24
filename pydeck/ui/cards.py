@@ -175,6 +175,6 @@ class ScriptCard(QFrame):
             return
         self._url = url
         extra = f"  +{len(info.ports) - 1}" if len(info.ports) > 1 else ""
-        self.web_badge.setText(f"web :{info.ports[0]}{extra}  ↗")
+        self.web_badge.setText(f"web :{info.main_port}{extra}  ↗")
         self.web_badge.setToolTip(tr("Open {url}", url=url))
         self.web_badge.setVisible(True)

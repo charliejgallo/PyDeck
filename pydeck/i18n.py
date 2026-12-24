@@ -5,7 +5,7 @@ wrapped in tr(). Other languages are plain lookup tables keyed by that text. A
 missing entry falls back to English, so a half-finished table never breaks the
 UI — and tests/test_i18n.py fails if a tr() string has no translation.
 
-The language is the one chosen in the File menu, else PYDECK_LANG, else the
+The language is the one chosen in the settings, else PYDECK_LANG, else the
 system's first preference.
 """
 from __future__ import annotations
@@ -23,7 +23,6 @@ SPANISH: dict[str, str] = {
     "Stop all": "Detener todo",
     "No scripts yet.\n\nDrop .py files here\nor click “Add script”.":
         "Todavía no hay scripts.\n\nArrastrá archivos .py acá\no tocá «Agregar script».",
-    "Ready": "Listo",
     "File": "Archivo",
     "Quit PyDeck": "Salir de PyDeck",
     "{running} of {total} running": "{running} de {total} corriendo",
@@ -32,7 +31,6 @@ SPANISH: dict[str, str] = {
     "· {count} active": "· {count} activos",
     "Choose one or more Python scripts": "Elegí uno o más scripts de Python",
     "Added: {names}": "Agregado: {names}",
-    "Could not stop it; try “Force quit”": "No se pudo detener; probá «Forzar cierre»",
     "It is running": "Está corriendo",
     "“{name}” is running.\nStop it and remove it from the list?":
         "«{name}» está corriendo.\n¿Detenerlo y quitarlo de la lista?",
@@ -76,13 +74,17 @@ SPANISH: dict[str, str] = {
     "Stop all and quit": "Detener todo y salir",
     "Cancel": "Cancelar",
     "Language": "Idioma",
-    "Automatic": "Automático",
-    "PyDeck will switch language the next time it opens.":
-        "PyDeck cambia de idioma la próxima vez que se abre.",
-    "Your scripts keep running across the restart.": "Tus scripts siguen corriendo durante el reinicio.",
-    "Restart now": "Reiniciar ahora",
+    "Settings": "Ajustes",
     "Later": "Más tarde",
+    "Settings…": "Ajustes…",
+    "Check for updates…": "Buscar actualizaciones…",
+    "Update to {version}…": "Actualizar a la {version}…",
     # Startup
+    "PyDeck was updated to {version}": "PyDeck se actualizó a la {version}",
+    "The update could not be installed, so this is still the previous version. "
+    "You can download the new one from GitHub.":
+        "No se pudo instalar la actualización, así que esta sigue siendo la versión anterior. "
+        "Podés bajar la nueva desde GitHub.",
     "Re-adopted {count} process(es) from the previous session":
         "Se re-adoptaron {count} proceso(s) de la sesión anterior",
     "The system is not showing the tray icon; PyDeck works the same from its window.":
@@ -155,6 +157,73 @@ SPANISH: dict[str, str] = {
     "File for {name}": "Archivo para {name}",
     "Folder for {name}": "Carpeta para {name}",
     "Still missing: {names}": "Falta completar: {names}",
+    # Settings
+    "General": "General",
+    "Open PyDeck when I log in": "Abrir PyDeck al iniciar sesión",
+    "Without showing the window": "Sin mostrar la ventana",
+    "Show the icon in the menu bar": "Mostrar el icono en la barra de menú",
+    "Show the icon in the system tray": "Mostrar el icono en la bandeja del sistema",
+    "Show the icon in the Dock": "Mostrar el icono en el Dock",
+    "Appearance": "Apariencia",
+    "Same as the system": "Igual que el sistema",
+    "Light": "Claro",
+    "Dark": "Oscuro",
+    "Restart PyDeck to change the language": "Reiniciar PyDeck para cambiar el idioma",
+    "Scripts": "Scripts",
+    "When I quit": "Al salir",
+    "Ask what to do with running scripts": "Preguntar qué hacer con los scripts que corren",
+    "Leave my scripts running": "Dejar mis scripts corriendo",
+    "Stop my scripts": "Detener mis scripts",
+    "After the computer restarts, start the scripts that were running":
+        "Después de reiniciar la computadora, arrancar los scripts que estaban corriendo",
+    "Notify me when a script fails": "Avisarme cuando falla un script",
+    "For new scripts with no venv of their own": "Para scripts nuevos que no tienen un venv propio",
+    "Default Python": "Python por defecto",
+    "Logs": "Logs",
+    "Show folder": "Ver carpeta",
+    "Delete {count} logs of scripts no longer in the list": "Borrar {count} logs de scripts que ya no están en la lista",
+    "The system did not allow it: {error}": "El sistema no lo permitió: {error}",
+    "Close": "Cerrar",
+    # Updates
+    "Updates": "Actualizaciones",
+    "Look for new versions once a day": "Buscar versiones nuevas una vez por día",
+    "You have version {version}.": "Tenés la versión {version}.",
+    "You have the latest version, {version}. Checked on {when}.":
+        "Tenés la última versión, la {version}. Se buscó el {when}.",
+    "Check now": "Buscar ahora",
+    "See the update…": "Ver la actualización…",
+    "Asking GitHub…": "Consultando a GitHub…",
+    "Could not check: {error}": "No se pudo buscar: {error}",
+    "Update PyDeck": "Actualizar PyDeck",
+    "PyDeck {version} is available": "Está disponible PyDeck {version}",
+    "You have {version}. Your scripts keep running while it updates.":
+        "Tenés la {version}. Tus scripts siguen corriendo mientras se actualiza.",
+    "This version has no notes.": "Esta versión no tiene notas.",
+    "See on GitHub": "Ver en GitHub",
+    "Install and restart": "Instalar y reiniciar",
+    "Downloading…": "Bajando…",
+    "Checking the download…": "Comprobando la descarga…",
+    "It could not be updated: {error}": "No se pudo actualizar: {error}",
+    "This version has no download for your system yet.":
+        "Esta versión todavía no tiene descarga para tu sistema.",
+    "GitHub gave an answer PyDeck does not understand.": "GitHub dio una respuesta que PyDeck no entiende.",
+    "The download is damaged: it does not match what GitHub published.":
+        "La descarga está dañada: no coincide con lo que publicó GitHub.",
+    "PyDeck is running from source: update it with git.":
+        "PyDeck está corriendo desde el código fuente: actualizalo con git.",
+    "Move PyDeck to the Applications folder first: macOS is running it from a temporary copy.":
+        "Primero mové PyDeck a la carpeta Aplicaciones: macOS lo está corriendo desde una copia temporal.",
+    "PyDeck cannot write to the folder it is in.": "PyDeck no puede escribir en la carpeta donde está.",
+    # About
+    "About PyDeck": "Acerca de PyDeck",
+    "Version {version}": "Versión {version}",
+    "Your Python scripts in one window, each with a play and a stop button.":
+        "Tus scripts de Python en una ventana, cada uno con su botón de play y de stop.",
+    "Made by {authors}": "Hecho por {authors}",
+    "Project on GitHub": "Proyecto en GitHub",
+    "What's new": "Novedades",
+    "Report a problem": "Informar un problema",
+    "MIT License. Qt is used under the LGPL.": "Licencia MIT. Qt se usa bajo la LGPL.",
 }
 
 TABLES: dict[str, dict[str, str]] = {"es": SPANISH}

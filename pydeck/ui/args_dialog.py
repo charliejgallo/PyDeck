@@ -15,6 +15,7 @@ from .. import osutil
 from ..argspec import Argument, HelpSpec, build_args, parse_values
 from ..i18n import tr
 from ..store import Script
+from .widgets import ComboBox
 
 
 class ArgsDialog(QDialog):
@@ -121,7 +122,7 @@ class ArgsDialog(QDialog):
             column.addWidget(hint)
 
         if argument.choices:
-            combo = QComboBox()
+            combo = ComboBox()
             # There is always a placeholder: a required argument should not end up
             # with the first choice picked without the user ever looking at it.
             # Real choices carry their value as item data; the placeholder carries "".

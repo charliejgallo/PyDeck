@@ -1,9 +1,9 @@
 """Small shared widgets."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
+from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtGui import QFontMetrics, QPainter, QPalette, QPen
+from PySide6.QtWidgets import QComboBox, QLabel, QSizePolicy, QWidget
 
 
 class ElidedLabel(QLabel):
@@ -35,3 +35,17 @@ class ElidedLabel(QLabel):
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         hint = super().minimumSizeHint()
         return QSize(40, hint.height())
+
+
+class ComboBox(QComboBox):
+    """A QComboBox that draws its own arrow: a stylesheet can only point to an image file."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        group = QPalette.Active if self.isEnabled() else QPalette.Disabled
+        painter.setPen(QPen(self.palette().color(group, QPalette.Text), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = self.width() - 16, self.height() / 2
+        painter.drawPolyline([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)])
+        painter.end()

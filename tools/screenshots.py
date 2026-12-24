@@ -38,11 +38,12 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt                        # n
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen              # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget                         # noqa: E402
 
-from pydeck import argspec, config, i18n, icons                             # noqa: E402
+from pydeck import argspec, config, i18n, icons, osutil                             # noqa: E402
 from pydeck.store import Script, ScriptStore                                # noqa: E402
 from pydeck.supervisor import Supervisor                                    # noqa: E402
 from pydeck.ui import main_window as mw                                     # noqa: E402
 from pydeck.ui.args_dialog import ArgsDialog                                # noqa: E402
+from pydeck.ui.settings_dialog import SettingsDialog                        # noqa: E402
 from pydeck.ui.theme import DARK, LIGHT                                     # noqa: E402
 
 SCALE = 2          # QT_SCALE_FACTOR: everything is rendered at retina resolution
@@ -111,8 +112,10 @@ def pump(seconds: float) -> None:
 
 
 def make_window(store: ScriptStore, supervisor: Supervisor, theme: dict, exit_codes: dict) -> mw.MainWindow:
-    mw.colors = lambda _palette: theme
-    window = mw.MainWindow(store, supervisor, config.Settings())
+    mw.colors = lambda _appearance: theme
+    settings = config.Settings()
+    settings.appearance = "dark" if theme is DARK else "light"
+    window = mw.MainWindow(store, supervisor, settings)
     window._offer_args = lambda _script: None      # the real one opens a modal dialog
     window._open_url = lambda _url: None
     window.exit_codes.update(exit_codes)
@@ -325,6 +328,7 @@ def main() -> None:
     traffic.active.clear()
     pump(1.5)
 
+    osutil.opens_at_login = lambda: True       # only in the picture
     spec = argspec.introspect(convert, convert.interpreter)
     half_filled = replace(convert, args="--to json --pretty people.csv")
     for theme, dark, suffix in ((DARK, True, "dark"), (LIGHT, False, "light")):
@@ -338,6 +342,12 @@ def main() -> None:
         dialog.show()
         pump(0.5)
         save_still(dialog, "Arguments · convert.py", dark, f"arguments-{suffix}.png")
+        dialog.close()
+
+        dialog = SettingsDialog(still.settings, store, still.updater, still)
+        dialog.show()
+        pump(0.3)
+        save_still(dialog, "Settings", dark, f"settings-{suffix}.png")
         dialog.close()
 
     supervisor.stop_all()

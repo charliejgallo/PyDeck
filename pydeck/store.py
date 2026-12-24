@@ -1,8 +1,10 @@
 """The script list and how it is saved."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import shutil
 import uuid
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
@@ -47,6 +49,11 @@ class Script:
         return config.LOG_DIR / f"{self.id}.log"
 
     @property
+    def log_files(self) -> list[Path]:
+        """The log and, if it was rotated, the previous one."""
+        return [self.log_path, config.old_log(self.log_path)]
+
+    @property
     def arg_list(self) -> list[str]:
         return osutil.split_args(self.args)
 
@@ -58,6 +65,12 @@ class Script:
         return osutil.pretty_path(Path(self.path).parent)
 
 
+def orphan_logs(scripts: list[Script]) -> list[Path]:
+    """Logs of scripts that are no longer in the list."""
+    known = {script.id for script in scripts}
+    return [path for path in config.LOG_DIR.glob("*.log*") if path.name.split(".")[0] not in known]
+
+
 class ScriptStore:
     """An ordered collection of scripts, saved in scripts.json."""
 
@@ -66,21 +79,35 @@ class ScriptStore:
         self.load()
 
     def load(self) -> None:
+        path, backup = config.SCRIPTS_FILE, config.SCRIPTS_FILE.with_suffix(".json.bak")
         try:
-            data = json.loads(config.SCRIPTS_FILE.read_text())
-        except (OSError, ValueError):
-            return
-        self.scripts = []
-        for item in data.get("scripts", []):
-            known = {k: v for k, v in item.items() if k in Script.__dataclass_fields__}
-            self.scripts.append(Script(**known))
+            self.scripts = self._read(path)
+        except FileNotFoundError:
+            self.scripts = []
+        except (OSError, ValueError, TypeError, AttributeError):
+            # Damaged. Starting empty would overwrite the whole list on the next
+            # save, so it is put aside and the previous version is used.
+            with contextlib.suppress(OSError):
+                path.replace(path.with_suffix(".json.damaged"))
+            try:
+                self.scripts = self._read(backup)
+                config.write_atomic(path, self._payload())
+            except (OSError, ValueError, TypeError, AttributeError):
+                self.scripts = []
+
+    @staticmethod
+    def _read(path: Path) -> list[Script]:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [Script(**{k: v for k, v in item.items() if k in Script.__dataclass_fields__})
+                for item in data["scripts"]]
+
+    def _payload(self) -> dict:
+        return {"scripts": [asdict(s) for s in self.scripts]}
 
     def save(self) -> None:
-        config.ensure_dirs()
-        payload = {"scripts": [asdict(s) for s in self.scripts]}
-        tmp = config.SCRIPTS_FILE.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, indent=2))
-        tmp.replace(config.SCRIPTS_FILE)
+        with contextlib.suppress(OSError):
+            shutil.copy2(config.SCRIPTS_FILE, config.SCRIPTS_FILE.with_suffix(".json.bak"))
+        config.write_atomic(config.SCRIPTS_FILE, self._payload())
 
     def get(self, script_id: str) -> Script | None:
         return next((s for s in self.scripts if s.id == script_id), None)
